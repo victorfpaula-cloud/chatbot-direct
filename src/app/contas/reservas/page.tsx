@@ -2,47 +2,25 @@ import Link from "next/link";
 import { criarClienteAdmin } from "@/lib/supabase/admin";
 import { hojeEmSaoPauloISO, somarDiasISO } from "@/lib/datas";
 import { CLASSE_SECAO, CLASSE_TITULO_SECAO } from "../[id]/estilosDeCampo";
+import {
+  type Reserva,
+  type LimitesPorPeriodo,
+  CartaoDePeriodo,
+} from "@/app/reservas/reservasCompartilhado";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 export const fetchCache = "force-no-store";
 
-// Visão "admin master" pedida pelo Victor (29/10/2026): hoje, pra ver as reservas de uma conta
-// ele precisa logar como funcionário DAQUELA conta especificamente (/reservas/login é um sistema
-// de login separado, por conta — ver src/lib/funcionarios.ts). Com duas contas usando Reserva já
-// virou chato trocar de login o tempo todo só pra conferir. Essa tela não precisa de nenhum login
-// novo: já mora dentro de /contas, que o middleware já protege com a sessão do Victor (Supabase
-// Auth) — ele só abre um link a mais, sem senha nenhuma pra criar/lembrar.
+// Visão "admin master" pedida pelo Victor (29/10/2026, ver histórico) — mora dentro de /contas,
+// que o middleware já protege com a sessão dele (Supabase Auth), sem precisar logar como
+// funcionário de uma conta específica só pra ver a reserva de outra.
 //
-// De propósito SÓ LEITURA e SEM as ações do painel operacional (/reservas — confirmar presença,
-// editar, excluir, notificação push): aquilo é pra equipe de cada restaurante no dia a dia; isso
-// aqui é só pra visão geral "o que tem marcado hoje, em qualquer lugar" — pedido como "bem fácil
-// de visualizar", não como substituto do painel de cada conta.
-
-type ReservaDoDia = {
-  id: string;
-  cliente_nome: string | null;
-  cliente_instagram_username: string | null;
-  periodo: string | null;
-  quantidade_pessoas: number | null;
-  whatsapp: string | null;
-  confirmado_em: string;
-};
-
-function rotuloDoPeriodo(periodo: string | null): string {
-  if (periodo === "almoco") return "Almoço";
-  if (periodo === "jantar") return "Jantar";
-  // Modo "horário livre" (ver src/lib/reservas.ts) — periodo já É o horário escolhido, ex: "20:00".
-  return periodo ?? "—";
-}
-
-// Chave de ordenação dentro do dia: "almoco" antes de "jantar", e um horário livre (ex: "20:00")
-// ordena pela hora de verdade — tudo como string comparável, sem precisar de Date.
-function chaveDeOrdenacao(periodo: string | null): string {
-  if (periodo === "almoco") return "0";
-  if (periodo === "jantar") return "2";
-  return /^\d{2}:\d{2}$/.test(periodo ?? "") ? `1${periodo}` : "9";
-}
+// 28/11/2026: virou a mesma experiência operacional de /reservas (confirmar presença, editar,
+// excluir) — pedido do Victor pra administrar as reservas de todas as contas numa tela só, "que
+// nem a tela dos funcionários". Reaproveita direto CartaoDePeriodo/CartaoDeReserva
+// (reservasCompartilhado.tsx) — mesmo cartão de vidro, mesmos botões — só agrupado por conta
+// abaixo do nome de cada restaurante em vez de um adesivinho por cartão.
 
 function formatarDataParaRotulo(dataISO: string, hojeISO: string): string {
   if (dataISO === hojeISO) return "Hoje";
@@ -50,6 +28,16 @@ function formatarDataParaRotulo(dataISO: string, hojeISO: string): string {
   if (dataISO === somarDiasISO(hojeISO, -1)) return "Ontem";
   const [ano, mes, dia] = dataISO.split("-");
   return `${dia}/${mes}/${ano}`;
+}
+
+// Mesma ordem de período que CartaoDePeriodo já usa internamente (almoco/jantar com cor própria,
+// qualquer outra coisa — modo "horário livre" — cai no estilo genérico) — só decide a ORDEM das
+// seções aqui; "0" < "1<horário>" < "2" garante almoço primeiro, horário livre pelo próprio
+// horário, jantar por último.
+function chaveDeOrdenacao(periodo: string): string {
+  if (periodo === "almoco") return "0";
+  if (periodo === "jantar") return "2";
+  return /^\d{2}:\d{2}$/.test(periodo) ? `1${periodo}` : "9";
 }
 
 export default async function ReservasMasterPage({
@@ -64,19 +52,24 @@ export default async function ReservasMasterPage({
 
   const [{ data: contas }, { data: settingsComReserva }] = await Promise.all([
     admin.from("chatbot_accounts").select("id, page_name").eq("active", true),
-    admin.from("chatbot_account_settings").select("account_id").eq("reserva_habilitada", true),
+    admin
+      .from("chatbot_account_settings")
+      .select("account_id, reserva_habilitada, reserva_limite_maximo, reserva_limite_maximo_jantar")
+      .eq("reserva_habilitada", true),
   ]);
 
-  const idsComReserva = new Set((settingsComReserva ?? []).map((s) => s.account_id));
+  const settingsPorConta = new Map((settingsComReserva ?? []).map((s) => [s.account_id, s]));
   const contasComReserva = (contas ?? [])
-    .filter((c) => idsComReserva.has(c.id))
+    .filter((c) => settingsPorConta.has(c.id))
     .sort((a, b) => a.page_name.localeCompare(b.page_name, "pt-BR"));
 
-  const reservasPorConta = new Map<string, ReservaDoDia[]>();
+  const reservasPorConta = new Map<string, Reserva[]>();
   if (contasComReserva.length > 0) {
     const { data: reservas } = await admin
       .from("chatbot_reservations")
-      .select("id, account_id, cliente_nome, cliente_instagram_username, periodo, quantidade_pessoas, whatsapp, confirmado_em")
+      .select(
+        "id, account_id, instagram_scoped_id, cliente_nome, cliente_instagram_username, data_reserva, periodo, quantidade_pessoas, whatsapp, confirmado_em, foto_manual_url, presenca_confirmada"
+      )
       .in("account_id", contasComReserva.map((c) => c.id))
       .eq("data_reserva", dataSelecionada);
 
@@ -85,9 +78,6 @@ export default async function ReservasMasterPage({
       lista.push(r);
       reservasPorConta.set(r.account_id, lista);
     }
-    for (const lista of reservasPorConta.values()) {
-      lista.sort((a, b) => chaveDeOrdenacao(a.periodo).localeCompare(chaveDeOrdenacao(b.periodo)));
-    }
   }
 
   const totalDeReservas = Array.from(reservasPorConta.values()).reduce((soma, lista) => soma + lista.length, 0);
@@ -95,14 +85,16 @@ export default async function ReservasMasterPage({
     .flat()
     .reduce((soma, r) => soma + (r.quantidade_pessoas ?? 0), 0);
 
+  const hrefAtualizar = `/contas/reservas?data=${dataSelecionada}`;
+
   return (
     <main className="mx-auto max-w-4xl px-6 py-10 md:max-w-5xl md:px-10 lg:max-w-6xl lg:px-12">
       <div className="flex items-start justify-between gap-4">
         <div>
           <h1 className="text-2xl font-semibold">Reservas — todas as contas</h1>
           <p className="mt-1 text-sm text-neutral-400">
-            Visão geral só de leitura. Pra confirmar presença, editar ou excluir uma reserva, use o
-            painel da conta (/reservas).
+            Confirmar presença, editar ou excluir aqui mesmo reflete direto na conta de cada
+            restaurante — mesmo painel que a equipe usa em /reservas.
           </p>
         </div>
         <Link
@@ -160,6 +152,23 @@ export default async function ReservasMasterPage({
 
         {contasComReserva.map((conta) => {
           const reservas = reservasPorConta.get(conta.id) ?? [];
+          const settings = settingsPorConta.get(conta.id);
+          const limites: LimitesPorPeriodo = {
+            almoco: settings?.reserva_limite_maximo ?? null,
+            jantar: settings?.reserva_limite_maximo_jantar ?? settings?.reserva_limite_maximo ?? null,
+          };
+
+          const porPeriodo = new Map<string, Reserva[]>();
+          for (const r of reservas) {
+            const chave = r.periodo ?? "sem_periodo";
+            const lista = porPeriodo.get(chave) ?? [];
+            lista.push(r);
+            porPeriodo.set(chave, lista);
+          }
+          const periodosOrdenados = Array.from(porPeriodo.keys()).sort(
+            (a, b) => chaveDeOrdenacao(a).localeCompare(chaveDeOrdenacao(b))
+          );
+
           return (
             <div key={conta.id} className={CLASSE_SECAO}>
               <div className="flex items-center justify-between gap-3">
@@ -175,23 +184,15 @@ export default async function ReservasMasterPage({
               {reservas.length === 0 ? (
                 <p className="mt-3 text-sm text-neutral-500">Nenhuma reserva pra esse dia.</p>
               ) : (
-                <div className="mt-3 flex flex-col gap-2">
-                  {reservas.map((r) => (
-                    <div
-                      key={r.id}
-                      className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/5 bg-black/20 px-3.5 py-2.5 text-sm"
-                    >
-                      <div className="flex flex-wrap items-center gap-3">
-                        <span className="rounded-lg border border-white/10 bg-white/[0.04] px-2 py-1 text-xs font-medium text-neutral-300">
-                          {rotuloDoPeriodo(r.periodo)}
-                        </span>
-                        <span className="font-medium text-neutral-100">
-                          {r.cliente_nome || r.cliente_instagram_username || "Sem nome"}
-                        </span>
-                        <span className="text-neutral-400">{r.quantidade_pessoas ?? "—"} pessoa(s)</span>
-                      </div>
-                      <span className="text-neutral-500">{r.whatsapp ?? "sem WhatsApp"}</span>
-                    </div>
+                <div className="mt-3 divide-y divide-neutral-800">
+                  {periodosOrdenados.map((periodo) => (
+                    <CartaoDePeriodo
+                      key={periodo}
+                      periodo={periodo}
+                      reservas={porPeriodo.get(periodo)!}
+                      limites={limites}
+                      hrefAtualizar={hrefAtualizar}
+                    />
                   ))}
                 </div>
               )}
