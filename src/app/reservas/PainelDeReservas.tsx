@@ -174,9 +174,16 @@ export async function PainelDeReservas({
     todasAsContas = todasAsContasBrutas.filter((c) => habilitadas.has(c.id));
   }
 
+  // "Todos os restaurantes" — só pro Victor (nunca funcionário, ver checagem abaixo), escolhido
+  // pelo valor especial "todas" no SeletorDeConta. Fora isso funciona exatamente como antes: uma
+  // conta de cada vez.
+  const modoTodasAsContas = !ehFuncionario && searchParams.conta === "todas" && (todasAsContas ?? []).length > 0;
+
   const contaSelecionada = ehFuncionario
     ? infoDoFuncionario!.conta
-    : (todasAsContas ?? []).find((c) => c.id === searchParams.conta) ?? (todasAsContas ?? [])[0] ?? null;
+    : modoTodasAsContas
+      ? { id: "todas", page_name: "Todos os restaurantes", instagram_username: null }
+      : (todasAsContas ?? []).find((c) => c.id === searchParams.conta) ?? (todasAsContas ?? [])[0] ?? null;
 
   const hoje = hojeEmSaoPauloISO();
   const intervaloPadrao = calcularIntervaloPadrao(modo, hoje);
@@ -190,7 +197,73 @@ export async function PainelDeReservas({
   let reservas: Reserva[] = [];
   const contagemPorDia = new Map<string, number>();
   let limites: LimitesPorPeriodo = { almoco: null, jantar: null };
-  if (contaSelecionada) {
+  if (contaSelecionada && modoTodasAsContas) {
+    // "Todos os restaurantes": mesma forma de consulta de sempre, só que `.in()` em vez de `.eq()`
+    // (todas as contas habilitadas de uma vez) e cada linha marcada com o nome da conta dona dela
+    // (ver contaNome em reservasCompartilhado.tsx — vira o adesivinho no cartão). Sem lotação
+    // combinada de propósito: misturar o limite de mesas de restaurantes diferentes numa barra só
+    // não faz sentido nenhum, então `limites` fica null aqui (CartaoDePeriodo já sabe lidar com
+    // isso — mesmo comportamento de uma conta sem limite configurado).
+    const idsDasContas = (todasAsContas ?? []).map((c) => c.id);
+    const nomePorConta = new Map((todasAsContas ?? []).map((c) => [c.id, c.page_name]));
+
+    if (modo === "hoje") {
+      let consulta = admin
+        .from("chatbot_reservations")
+        .select(
+          "id, instagram_scoped_id, cliente_nome, cliente_instagram_username, data_reserva, periodo, quantidade_pessoas, whatsapp, confirmado_em, foto_manual_url, presenca_confirmada, account_id"
+        )
+        .in("account_id", idsDasContas)
+        .gte("data_reserva", de)
+        .lte("data_reserva", ate)
+        .order("data_reserva", { ascending: true })
+        .order("periodo", { ascending: true })
+        .order("confirmado_em", { ascending: true });
+
+      if (filtroDePeriodo !== "todos") {
+        consulta = consulta.eq("periodo", filtroDePeriodo);
+      }
+      if (busca) {
+        const buscaSegura = busca.replace(/[,()]/g, "");
+        if (buscaSegura) {
+          consulta = consulta.or(
+            `cliente_nome.ilike.%${buscaSegura}%,cliente_instagram_username.ilike.%${buscaSegura}%`
+          );
+        }
+      }
+
+      const { data } = await consulta;
+      // Sem busca de foto de perfil ao vivo aqui de propósito — cada conta tem seu próprio token
+      // de acesso, e essa tela já é "visão geral entre restaurantes", não precisa da foto de cada
+      // cliente pra cumprir esse papel (fotoDePerfilUrl fica undefined, cartão cai no ícone
+      // genérico de sempre — mesmo visual de quando a busca de foto falha numa conta normal).
+      reservas = (data ?? []).map((r) => ({ ...r, contaNome: nomePorConta.get((r as any).account_id) ?? null }));
+    } else {
+      let consultaLeve = admin
+        .from("chatbot_reservations")
+        .select("data_reserva")
+        .in("account_id", idsDasContas)
+        .gte("data_reserva", de)
+        .lte("data_reserva", ate);
+
+      if (filtroDePeriodo !== "todos") {
+        consultaLeve = consultaLeve.eq("periodo", filtroDePeriodo);
+      }
+      if (busca) {
+        const buscaSegura = busca.replace(/[,()]/g, "");
+        if (buscaSegura) {
+          consultaLeve = consultaLeve.or(
+            `cliente_nome.ilike.%${buscaSegura}%,cliente_instagram_username.ilike.%${buscaSegura}%`
+          );
+        }
+      }
+
+      const { data: leve } = await consultaLeve;
+      for (const linha of leve ?? []) {
+        contagemPorDia.set(linha.data_reserva, (contagemPorDia.get(linha.data_reserva) ?? 0) + 1);
+      }
+    }
+  } else if (contaSelecionada) {
     // A busca de reservas (pesada em "hoje", leve nas outras telas) e o limite de capacidade não
     // dependem uma da outra — rodam ao mesmo tempo em vez de uma esperar a outra terminar. O
     // histórico/totais do ano saiu daqui de vez: agora é buscado sob demanda só quando a pessoa
@@ -558,8 +631,10 @@ export async function PainelDeReservas({
                 <Icone path={CAMINHO_ATUALIZAR} className="h-3.5 w-3.5" />
               </a>
 
-              {/* Só faz sentido na tela "hoje" — o numerozinho do ícone é sempre "reservas de hoje". */}
-              {modo === "hoje" && <NotificacoesPush contaId={contaSelecionada.id} />}
+              {/* Só faz sentido na tela "hoje" — o numerozinho do ícone é sempre "reservas de hoje".
+                  Nunca no modo "Todos os restaurantes": inscrição de notificação é por conta, não
+                  existe uma "conta todas" de verdade pra inscrever. */}
+              {modo === "hoje" && !modoTodasAsContas && <NotificacoesPush contaId={contaSelecionada.id} />}
             </>
           )}
 
@@ -576,7 +651,11 @@ export async function PainelDeReservas({
           ) : (
             <>
               <a
-                href={contaSelecionada ? `/reservas/log?conta=${contaSelecionada.id}` : "/reservas/log"}
+                href={
+                  contaSelecionada && !modoTodasAsContas
+                    ? `/reservas/log?conta=${contaSelecionada.id}`
+                    : "/reservas/log"
+                }
                 className="rounded-lg border border-neutral-700 bg-neutral-900 px-3 py-1.5 text-xs font-medium text-neutral-300 hover:border-neutral-500"
               >
                 Log de alterações
@@ -623,6 +702,7 @@ export async function PainelDeReservas({
             contas={todasAsContas ?? []}
             contaSelecionadaId={contaSelecionada.id}
             hrefs={Object.fromEntries((todasAsContas ?? []).map((c) => [c.id, href({ conta: c.id })]))}
+            hrefTodas={href({ conta: "todas" })}
           />
         </div>
       )}
@@ -778,7 +858,9 @@ export async function PainelDeReservas({
         })}
       </div>
 
-      {contaSelecionada && modo === "hoje" && (
+      {/* Nunca no modo "Todos os restaurantes" — o total acumulado é por conta (ver
+          /api/reservas/historico), não existe uma soma combinada de todos os restaurantes. */}
+      {contaSelecionada && modo === "hoje" && !modoTodasAsContas && (
         <HistoricoSobDemanda contaId={ehFuncionario ? null : contaSelecionada.id} />
       )}
     </main>

@@ -37,6 +37,10 @@ export type Reserva = {
   fotoDePerfilUrl?: string | null;
   // "Check-in" feito pelo funcionário (botão Confirmar/Chegou) — ver BotaoConfirmarPresenca.tsx.
   presenca_confirmada: boolean;
+  // Só preenchido no modo "Todos os restaurantes" (ver PainelDeReservas.tsx) — nome da conta dona
+  // dessa reserva, pra virar um adesivinho no cartão. Em qualquer outra tela (inclusive a do
+  // funcionário) fica undefined e o cartão renderiza exatamente igual a antes.
+  contaNome?: string | null;
 };
 
 export function Icone({ path, className }: { path: string; className?: string }) {
@@ -215,6 +219,17 @@ export function CartaoDeReserva({
         )}
 
         <div className="min-w-0 flex-1">
+          {reserva.contaNome && (
+            <span
+              className={
+                confirmado
+                  ? "mb-1 inline-block rounded-full border border-white/10 bg-white/[0.03] px-2 py-0.5 text-[10px] font-medium text-white/25"
+                  : "mb-1 inline-block rounded-full border border-indigo-400/30 bg-indigo-500/15 px-2 py-0.5 text-[10px] font-medium text-indigo-200"
+              }
+            >
+              {reserva.contaNome}
+            </span>
+          )}
           <p className={confirmado ? "truncate text-base font-semibold text-white/30" : "truncate text-base font-semibold text-neutral-100"}>
             {reserva.cliente_nome ?? "Cliente"}
           </p>

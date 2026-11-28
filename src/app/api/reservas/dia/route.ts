@@ -39,6 +39,58 @@ export async function GET(request: NextRequest) {
   const periodo = searchParams.get("periodo") ?? "todos";
   const busca = searchParams.get("busca")?.trim() ?? "";
 
+  // "todas" (modo "Todos os restaurantes" da tela Antigas/Futuras, ver PainelDeReservas.tsx) — só
+  // pro Victor. Funcionário nunca chega aqui com isso: `contaId` acima já vem fixo na própria
+  // conta dele quando `autorInfo.tipo === "funcionario"`, nunca lido do parâmetro da URL.
+  if (contaId === "todas") {
+    if (autorInfo.tipo !== "admin") {
+      return NextResponse.json({ erro: "não autorizado" }, { status: 403 });
+    }
+
+    const { data: contas } = await admin.from("chatbot_accounts").select("id, page_name");
+    const idsDasContas = (contas ?? []).map((c) => c.id);
+    const { data: configs } = idsDasContas.length
+      ? await admin.from("chatbot_account_settings").select("account_id, reserva_habilitada").in("account_id", idsDasContas)
+      : { data: [] };
+    const habilitadas = new Set((configs ?? []).filter((c) => c.reserva_habilitada).map((c) => c.account_id));
+    const contasHabilitadas = (contas ?? []).filter((c) => habilitadas.has(c.id));
+    const nomePorConta = new Map(contasHabilitadas.map((c) => [c.id, c.page_name]));
+
+    let consultaTodas = admin
+      .from("chatbot_reservations")
+      .select(
+        "id, instagram_scoped_id, cliente_nome, cliente_instagram_username, data_reserva, periodo, quantidade_pessoas, whatsapp, confirmado_em, presenca_confirmada, account_id"
+      )
+      .in("account_id", contasHabilitadas.map((c) => c.id))
+      .eq("data_reserva", data)
+      .order("periodo", { ascending: true })
+      .order("confirmado_em", { ascending: true });
+
+    if (periodo !== "todos") {
+      consultaTodas = consultaTodas.eq("periodo", periodo);
+    }
+    if (busca) {
+      const buscaSegura = busca.replace(/[,()]/g, "");
+      if (buscaSegura) {
+        consultaTodas = consultaTodas.or(
+          `cliente_nome.ilike.%${buscaSegura}%,cliente_instagram_username.ilike.%${buscaSegura}%`
+        );
+      }
+    }
+
+    const { data: reservasDeTodas, error: erroDeTodas } = await consultaTodas;
+    if (erroDeTodas) {
+      return NextResponse.json({ erro: "falha ao buscar reservas" }, { status: 500 });
+    }
+
+    const comNomeDaConta = (reservasDeTodas ?? []).map((r) => ({
+      ...r,
+      contaNome: nomePorConta.get((r as { account_id: string }).account_id) ?? null,
+    }));
+
+    return NextResponse.json({ reservas: comNomeDaConta });
+  }
+
   let consulta = admin
     .from("chatbot_reservations")
     .select(
