@@ -179,6 +179,19 @@ export default async function WhatsAppConfigPage({
           </div>
         </CartaoDeSecao>
 
+        <CartaoDeSecao
+          titulo="Quando o dono responde pelo celular"
+          descricao="Pra número que já está logado no WhatsApp Business App (a maioria), não precisa deixar de usar o app no celular — a Meta chama isso de Coexistência. O dono continua respondendo normalmente por lá quando quiser."
+        >
+          <p className="text-sm text-neutral-400">
+            Toda vez que o dono responder um cliente pelo próprio app, o bot fica <strong>calado
+            com aquele cliente por 24h</strong> — sem nenhuma ação manual necessária. Se o cliente
+            escrever de novo depois desse prazo sem o dono ter respondido de novo nesse meio
+            tempo, o bot volta a responder sozinho. Isso evita o bot e o dono respondendo a mesma
+            pessoa ao mesmo tempo.
+          </p>
+        </CartaoDeSecao>
+
         <button type="submit" className={CLASSE_BOTAO_SALVAR}>
           Salvar configuração
         </button>
