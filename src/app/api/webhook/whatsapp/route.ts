@@ -9,6 +9,10 @@ import { mensagemBateComPalavraChaveDeReserva } from "@/lib/reservas";
 // LinkExternoEditor.tsx — automesa.com.br/<slug> é reescrito por trás pra /r/<slug>.
 const DOMINIO_RESERVA_EXTERNA = "automesa.com.br";
 
+// Usada quando a conta não personalizou `mensagem_link_reserva` (aba WhatsApp) — mesmo texto que
+// sempre existiu aqui, só que agora como fallback em vez de fixo.
+const MENSAGEM_LINK_RESERVA_PADRAO = "Você pode fazer sua reserva direto por aqui: {link}";
+
 // WhatsApp direto via Meta Cloud API (28/11/2026, pedido do Victor) — MESMO Meta App do
 // Instagram, por isso reaproveita a mesma verificação de assinatura/token já usada em
 // webhook/instagram/route.ts (META_APP_SECRET e META_WEBHOOK_VERIFY_TOKEN são por App, não por
@@ -80,7 +84,7 @@ async function processarMudanca(admin: ReturnType<typeof criarClienteAdmin>, val
   // com o WhatsApp desligado: ignora em silêncio, nunca responde.
   const { data: contaWhatsapp } = await admin
     .from("chatbot_whatsapp_contas")
-    .select("account_id, access_token, habilitado")
+    .select("account_id, access_token, habilitado, mensagem_link_reserva")
     .eq("phone_number_id", phoneNumberId)
     .maybeSingle();
 
@@ -88,7 +92,14 @@ async function processarMudanca(admin: ReturnType<typeof criarClienteAdmin>, val
 
   for (const mensagem of mensagens) {
     try {
-      await processarMensagem(admin, phoneNumberId, contaWhatsapp.account_id, contaWhatsapp.access_token, mensagem);
+      await processarMensagem(
+        admin,
+        phoneNumberId,
+        contaWhatsapp.account_id,
+        contaWhatsapp.access_token,
+        contaWhatsapp.mensagem_link_reserva,
+        mensagem
+      );
     } catch (erro) {
       console.error("Erro processando mensagem individual do WhatsApp:", erro);
     }
@@ -100,6 +111,7 @@ async function processarMensagem(
   phoneNumberId: string,
   contaId: string,
   accessToken: string,
+  mensagemLinkReservaPersonalizada: string | null,
   mensagem: any
 ): Promise<void> {
   // Só mensagem de texto de verdade — áudio, figurinha, imagem, localização etc. são ignorados
@@ -120,12 +132,13 @@ async function processarMensagem(
 
   if (mensagemBateComPalavraChaveDeReserva(configReserva, texto)) {
     if (contaChatbot?.slug) {
-      await enviarMensagemWhatsApp(
-        phoneNumberId,
-        accessToken,
-        waIdDoCliente,
-        `Você pode fazer sua reserva direto por aqui: https://${DOMINIO_RESERVA_EXTERNA}/${contaChatbot.slug}`
-      );
+      const link = `https://${DOMINIO_RESERVA_EXTERNA}/${contaChatbot.slug}`;
+      const modelo = mensagemLinkReservaPersonalizada?.trim() || MENSAGEM_LINK_RESERVA_PADRAO;
+      // "{link}" em qualquer lugar do texto personalizado (aba WhatsApp) é trocado pelo link de
+      // verdade; se a pessoa escreveu a mensagem sem usar "{link}", acrescenta no final mesmo
+      // assim — o link nunca pode ficar de fora.
+      const textoFinal = modelo.includes("{link}") ? modelo.replaceAll("{link}", link) : `${modelo} ${link}`;
+      await enviarMensagemWhatsApp(phoneNumberId, accessToken, waIdDoCliente, textoFinal);
       return;
     }
     // Reserva ligada mas sem link externo configurado ainda (aba Reserva/Agendamento, campo de

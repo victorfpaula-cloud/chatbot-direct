@@ -28,10 +28,12 @@ export async function POST(request: NextRequest) {
     } else if (acao === "salvar") {
       const phoneNumberId = f.get("phone_number_id")?.toString().trim() ?? "";
       const accessToken = f.get("access_token")?.toString().trim() ?? "";
+      const mensagemLinkReserva = f.get("mensagem_link_reserva")?.toString().trim() ?? "";
 
       const linha: Record<string, unknown> = {
         account_id: accountId,
         phone_number_id: phoneNumberId,
+        mensagem_link_reserva: mensagemLinkReserva || null,
         atualizado_em: new Date().toISOString(),
       };
       // Campo em branco mantém o token atual (ver CLASSE_AJUDA na página) — não sobrescreve com

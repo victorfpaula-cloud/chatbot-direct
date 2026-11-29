@@ -3,6 +3,7 @@ import { Interruptor } from "@/app/contas/Interruptor";
 import { CartaoDeSecao } from "../CartaoDeSecao";
 import {
   CLASSE_CAMPO,
+  CLASSE_CAMPO_TEXTAREA,
   CLASSE_RÓTULO,
   CLASSE_AJUDA,
   CLASSE_BOTAO_SALVAR,
@@ -10,6 +11,12 @@ import {
   CLASSE_AVISO_ERRO,
   CLASSE_ESTADO_DESLIGADO,
 } from "../estilosDeCampo";
+
+// Mesmo domínio custom de src/middleware.ts e de LinkExternoEditor.tsx — automesa.com.br/<slug>
+// é reescrito por trás pra /r/<slug>. O webhook do WhatsApp usa o mesmo valor (ver
+// DOMINIO_RESERVA_EXTERNA em api/webhook/whatsapp/route.ts).
+const DOMINIO_RESERVA_EXTERNA = "automesa.com.br";
+const MENSAGEM_LINK_RESERVA_PADRAO = "Você pode fazer sua reserva direto por aqui: {link}";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -28,12 +35,17 @@ export default async function WhatsAppConfigPage({
   searchParams: { erro?: string; salvo?: string };
 }) {
   const admin = criarClienteAdmin();
-  const { data: config } = await admin
-    .from("chatbot_whatsapp_contas")
-    .select("phone_number_id, access_token, habilitado")
-    .eq("account_id", params.id)
-    .maybeSingle();
+  const [{ data: config }, { data: contaChatbot }] = await Promise.all([
+    admin
+      .from("chatbot_whatsapp_contas")
+      .select("phone_number_id, access_token, habilitado, mensagem_link_reserva")
+      .eq("account_id", params.id)
+      .maybeSingle(),
+    admin.from("chatbot_accounts").select("slug").eq("id", params.id).maybeSingle(),
+  ]);
 
+  const slug = contaChatbot?.slug ?? null;
+  const linkDeReserva = slug ? `https://${DOMINIO_RESERVA_EXTERNA}/${slug}` : null;
   const voltar = `/contas/${params.id}/whatsapp`;
 
   if (!config?.habilitado) {
@@ -122,6 +134,47 @@ export default async function WhatsAppConfigPage({
             <p className={CLASSE_AJUDA}>
               Por segurança o token não aparece aqui depois de salvo. Deixe em branco pra manter o
               atual, ou digite um novo pra substituir.
+            </p>
+          </div>
+        </CartaoDeSecao>
+
+        <CartaoDeSecao
+          titulo="Link de reserva"
+          descricao='Quando alguém escreve a palavra-chave de reserva (configurada na aba Reserva) pelo WhatsApp, o bot NÃO inicia o fluxo de perguntas usado no Instagram — em vez disso manda esse link, pra pessoa reservar direto por lá.'
+        >
+          {linkDeReserva ? (
+            <div className="rounded-xl border border-emerald-800/40 bg-emerald-950/30 px-3.5 py-2.5">
+              <a
+                href={linkDeReserva}
+                target="_blank"
+                rel="noreferrer"
+                className="truncate text-sm text-emerald-300 underline underline-offset-2"
+              >
+                {linkDeReserva}
+              </a>
+            </div>
+          ) : (
+            <p className="text-sm text-amber-400">
+              Essa conta ainda não tem um link de reserva configurado — defina o slug na aba{" "}
+              <a href={`/contas/${params.id}/reserva`} className="underline underline-offset-2">
+                Reserva
+              </a>
+              . Até lá, quem pedir reserva pelo WhatsApp cai na resposta normal do Gemini.
+            </p>
+          )}
+
+          <div>
+            <label className={CLASSE_RÓTULO}>Mensagem enviada junto com o link</label>
+            <textarea
+              name="mensagem_link_reserva"
+              rows={2}
+              defaultValue={config?.mensagem_link_reserva ?? MENSAGEM_LINK_RESERVA_PADRAO}
+              className={CLASSE_CAMPO_TEXTAREA}
+            />
+            <p className={CLASSE_AJUDA}>
+              Use <code>{"{link}"}</code> no lugar onde o link deve aparecer. Se você remover o{" "}
+              <code>{"{link}"}</code> por engano, ele é acrescentado no final mesmo assim — nunca
+              fica de fora da mensagem.
             </p>
           </div>
         </CartaoDeSecao>
