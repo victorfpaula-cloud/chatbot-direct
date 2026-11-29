@@ -99,6 +99,26 @@ const PALAVRAS_ALTERACAO_PADRAO = "mudar,alterar,trocar,editar,aumentar,diminuir
 // própria reserva (depois disso, ela avisa a equipe direto na chegada).
 
 /**
+ * Mesma checagem de palavra-chave de `processarMensagemDeReserva` (linhas abaixo), exportada à
+ * parte pro webhook do WhatsApp (28/11/2026) — lá a reserva não roda o fluxo com estado de
+ * perguntas (não dá pra manter dois fluxos em paralelo, ver decisão com o Victor): só detecta a
+ * intenção e manda o link externo de reserva (`/r/[slug]`) em vez de começar a conversa guiada.
+ */
+export function mensagemBateComPalavraChaveDeReserva(
+  config: { palavra_chave_reserva?: string | null; reserva_habilitada?: boolean | null } | null | undefined,
+  textoDaMensagem: string | null | undefined
+): boolean {
+  const variacoes = config?.reserva_habilitada
+    ? (config?.palavra_chave_reserva ?? "")
+        .split(",")
+        .map((v: string) => normalizar(v.trim()))
+        .filter((v: string) => v.length > 0)
+    : [];
+
+  return variacoes.length > 0 && !!textoDaMensagem && variacoes.some((v) => normalizar(textoDaMensagem).includes(v));
+}
+
+/**
  * Ponto de entrada, chamado pelo webhook ANTES da checagem de palavra-chave comum. Devolve
  * `true` quando tratou a mensagem (o webhook para por ali), `false` quando não tem nada a ver
  * com reserva (o webhook segue pro caminho normal de palavra-chave/Gemini).

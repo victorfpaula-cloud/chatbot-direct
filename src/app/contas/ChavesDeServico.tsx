@@ -273,7 +273,7 @@ export function ChavesDeServico({
                 {servico.rotulo}
               </span>
               <span className="flex items-center gap-2">
-                {servico.chave === "cardapio" || servico.chave === "whatsapp" ? (
+                {servico.chave === "cardapio" ? (
                   <a
                     href={`/contas/${contaId}/${servico.chave}`}
                     className="text-xs font-medium text-indigo-300 underline-offset-2 hover:underline"

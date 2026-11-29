@@ -3,13 +3,23 @@ import { criarClienteAdmin } from "@/lib/supabase/admin";
 import { assinaturaValida } from "@/lib/metaMessaging";
 import { enviarMensagemWhatsApp } from "@/lib/whatsappMessaging";
 import { responderComGemini } from "@/lib/respostaAutomatica";
+import { mensagemBateComPalavraChaveDeReserva } from "@/lib/reservas";
+
+// Mesmo domínio custom de src/middleware.ts (DOMINIOS_DA_RESERVA_EXTERNA) e de
+// LinkExternoEditor.tsx — automesa.com.br/<slug> é reescrito por trás pra /r/<slug>.
+const DOMINIO_RESERVA_EXTERNA = "automesa.com.br";
 
 // WhatsApp direto via Meta Cloud API (28/11/2026, pedido do Victor) — MESMO Meta App do
 // Instagram, por isso reaproveita a mesma verificação de assinatura/token já usada em
 // webhook/instagram/route.ts (META_APP_SECRET e META_WEBHOOK_VERIFY_TOKEN são por App, não por
-// produto). De propósito uma função só: responder com Gemini/base de conhecimento — SEM fluxo de
-// reserva/lead (pedido explícito: "essa seria a única função"). Mensagem que não é texto (áudio,
-// imagem, figurinha...) é ignorada silenciosamente, mesmo espírito do webhook do Instagram.
+// produto). De propósito uma função só: responder com Gemini/base de conhecimento — SEM o fluxo
+// de reserva com estado (perguntas de data/pessoas etc.) nem lead (pedido explícito: "essa seria
+// a única função"). Reserva é a ÚNICA exceção dentro disso: se a conta tem Reserva ligada e a
+// mensagem bate a palavra-chave configurada, manda o link externo de reserva (`/r/[slug]`) em vez
+// de tentar replicar o fluxo guiado do Instagram por aqui (decisão com o Victor, 29/11/2026 — dois
+// fluxos com estado em paralelo, por canais bem diferentes, seria complicado demais de manter).
+// Mensagem que não é texto (áudio, imagem, figurinha...) é ignorada silenciosamente, mesmo
+// espírito do webhook do Instagram.
 export const maxDuration = 60;
 
 export async function GET(request: NextRequest) {
@@ -98,6 +108,29 @@ async function processarMensagem(
   const texto: string | undefined = mensagem?.type === "text" ? mensagem?.text?.body : undefined;
   const waIdDoCliente: string | undefined = mensagem?.from;
   if (!texto || !waIdDoCliente) return;
+
+  const [{ data: contaChatbot }, { data: configReserva }] = await Promise.all([
+    admin.from("chatbot_accounts").select("slug").eq("id", contaId).maybeSingle(),
+    admin
+      .from("chatbot_account_settings")
+      .select("palavra_chave_reserva, reserva_habilitada")
+      .eq("account_id", contaId)
+      .maybeSingle(),
+  ]);
+
+  if (mensagemBateComPalavraChaveDeReserva(configReserva, texto)) {
+    if (contaChatbot?.slug) {
+      await enviarMensagemWhatsApp(
+        phoneNumberId,
+        accessToken,
+        waIdDoCliente,
+        `Você pode fazer sua reserva direto por aqui: https://${DOMINIO_RESERVA_EXTERNA}/${contaChatbot.slug}`
+      );
+      return;
+    }
+    // Reserva ligada mas sem link externo configurado ainda (aba Reserva/Agendamento, campo de
+    // slug) — segue pro Gemini normal em vez de travar a conversa sem responder nada.
+  }
 
   const conta = { id: contaId, access_token: accessToken, instagram_username: null, page_name: null };
   const resposta = await responderComGemini(admin, conta, waIdDoCliente, texto);

@@ -12,7 +12,7 @@ export default async function ContaLayout({
   params: { id: string };
 }) {
   const admin = criarClienteAdmin();
-  const [{ data: conta }, { data: config }] = await Promise.all([
+  const [{ data: conta }, { data: config }, { data: configWhatsapp }] = await Promise.all([
     admin.from("chatbot_accounts").select("id, page_name, instagram_username").eq("id", params.id).maybeSingle(),
     admin
       .from("chatbot_account_settings")
@@ -21,6 +21,9 @@ export default async function ContaLayout({
       )
       .eq("account_id", params.id)
       .maybeSingle(),
+    // WhatsApp fica numa tabela própria (chatbot_whatsapp_contas), mesmo motivo do Cardápio
+    // digital — por isso essa consulta separada em vez de entrar no select acima.
+    admin.from("chatbot_whatsapp_contas").select("habilitado").eq("account_id", params.id).maybeSingle(),
   ]);
 
   return (
@@ -46,6 +49,7 @@ export default async function ContaLayout({
               agendamentoHabilitado={config?.agendamento_habilitado ?? false}
               buscaHabilitada={config?.busca_automatica_habilitada ?? false}
               leadsHabilitado={config?.leads_habilitado ?? false}
+              whatsappHabilitado={configWhatsapp?.habilitado ?? false}
             />
 
             <div className="mt-6">{children}</div>

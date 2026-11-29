@@ -9,6 +9,7 @@ const ABAS_POR_SERVICO = [
   { segmento: "agendamento", rotulo: "Agendamento", chave: "agendamentoHabilitado" as const },
   { segmento: "busca", rotulo: "Busca ao Vivo", chave: "buscaHabilitada" as const },
   { segmento: "leads", rotulo: "Leads", chave: "leadsHabilitado" as const },
+  { segmento: "whatsapp", rotulo: "WhatsApp", chave: "whatsappHabilitado" as const },
 ];
 
 const ABAS_FINAIS = [
@@ -38,6 +39,7 @@ export default function AbasDaConta({
   agendamentoHabilitado,
   buscaHabilitada,
   leadsHabilitado,
+  whatsappHabilitado,
 }: {
   contaId: string;
   directHabilitado: boolean;
@@ -45,6 +47,7 @@ export default function AbasDaConta({
   agendamentoHabilitado: boolean;
   buscaHabilitada: boolean;
   leadsHabilitado: boolean;
+  whatsappHabilitado: boolean;
 }) {
   const pathname = usePathname();
   const flags = {
@@ -53,6 +56,7 @@ export default function AbasDaConta({
     agendamentoHabilitado,
     buscaHabilitada,
     leadsHabilitado,
+    whatsappHabilitado,
   };
 
   const abas = [...ABAS_POR_SERVICO.filter((aba) => flags[aba.chave]), ...ABAS_FINAIS];
