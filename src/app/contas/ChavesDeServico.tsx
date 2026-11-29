@@ -60,12 +60,23 @@ const SERVICOS = [
     // SERVICOS mais abaixo).
     somenteImobiliario: true,
   },
+  {
+    chave: "whatsapp" as const,
+    rotulo: "WhatsApp",
+    action: "/api/contas/whatsapp-acao",
+    mensagemConfirmarDesligar:
+      "Tem certeza que deseja desativar o WhatsApp nessa conta? O número para de responder até você ativar de novo.",
+    somenteImobiliario: false,
+  },
 ];
 
 type ChaveDeServico = (typeof SERVICOS)[number]["chave"];
 
 // Serviços que passam por uma rota de ação única (/api/cardapio/acao) precisam enviar qual ação é.
-const ACAO_DO_FORMULARIO: Partial<Record<ChaveDeServico, string>> = { cardapio: "habilitar" };
+const ACAO_DO_FORMULARIO: Partial<Record<ChaveDeServico, string>> = {
+  cardapio: "habilitar",
+  whatsapp: "habilitar",
+};
 
 // Um ícone por produto — usado tanto na lista aberta do dropdown quanto (só dos que estiverem
 // ligados) na própria linha do "Produtos ativos", no lugar do contador "2/4" de antes.
@@ -135,6 +146,14 @@ function IconeDoProduto({ chave, className }: { chave: ChaveDeServico; className
           <circle cx="7.5" cy="7.5" r="1.3" fill="currentColor" stroke="none" />
         </svg>
       );
+    case "whatsapp":
+      // Mesmo balão de fala do Direct, só que preenchido — distingue visualmente os dois canais
+      // na lista de produtos ativos.
+      return (
+        <svg {...comum} fill="currentColor" stroke="none">
+          <path d="M20.5 3.5A11.5 11.5 0 0 0 2.1 17.1L1 23l6.1-1.6A11.5 11.5 0 1 0 20.5 3.5zM12 20.9a9 9 0 0 1-4.6-1.3l-.3-.2-3.4.9.9-3.3-.2-.3A9 9 0 1 1 12 20.9z" />
+        </svg>
+      );
   }
 }
 
@@ -158,6 +177,7 @@ export function ChavesDeServico({
   storiesHabilitado,
   leadsHabilitado,
   cardapioHabilitado = false,
+  whatsappHabilitado = false,
 }: {
   contaId: string;
   /** Default "restaurante" por segurança — contas antigas nunca passam esse prop antes dessa
@@ -171,6 +191,8 @@ export function ChavesDeServico({
   leadsHabilitado: boolean;
   /** Cardápio digital fica numa tabela própria (cardapio_contas), por isso vem separado. */
   cardapioHabilitado?: boolean;
+  /** WhatsApp também fica numa tabela própria (chatbot_whatsapp_contas), mesmo motivo. */
+  whatsappHabilitado?: boolean;
 }) {
   const estadoPorChave: Record<ChaveDeServico, boolean> = {
     cardapio: cardapioHabilitado,
@@ -180,6 +202,7 @@ export function ChavesDeServico({
     busca: buscaHabilitada,
     stories: storiesHabilitado,
     leads: leadsHabilitado,
+    whatsapp: whatsappHabilitado,
   };
 
   const servicosVisiveis = SERVICOS.filter(
@@ -250,9 +273,9 @@ export function ChavesDeServico({
                 {servico.rotulo}
               </span>
               <span className="flex items-center gap-2">
-                {servico.chave === "cardapio" ? (
+                {servico.chave === "cardapio" || servico.chave === "whatsapp" ? (
                   <a
-                    href={`/contas/${contaId}/cardapio`}
+                    href={`/contas/${contaId}/${servico.chave}`}
                     className="text-xs font-medium text-indigo-300 underline-offset-2 hover:underline"
                   >
                     Configurar

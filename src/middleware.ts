@@ -19,8 +19,9 @@ import {
  * chave, reserva, histórico de atendimentos com nome/@usuário/WhatsApp de cliente, funcionários) e
  * em toda rota de API que muda ou lê esses dados. Fica de fora só o que precisa ser acessível sem
  * sessão de verdade:
- * - `api/webhook/instagram`: quem chama é a Meta, não o navegador do Victor — validado pela
- *   própria assinatura HMAC (`X-Hub-Signature-256`), não por login.
+ * - `api/webhook/instagram` e `api/webhook/whatsapp`: quem chama é a Meta, não o navegador do
+ *   Victor — validado pela própria assinatura HMAC (`X-Hub-Signature-256`), não por login (mesmo
+ *   Meta App nos dois casos, por isso a mesma assinatura/segredo serve pros dois).
  * - `api/cron/`: quem chama é um cronjob externo (cron-job.org pro lembrete de reserva, Cron da
  *   própria Vercel pro relatório semanal), nunca um navegador com sessão — validado pelo header
  *   Authorization/CRON_SECRET dentro de cada rota (ver comentário em cada uma). Bug real
@@ -344,6 +345,6 @@ export const config = {
     // CRON_SECRET. FALTAVA essa exceção aqui (bug real, ver comentário no topo do arquivo): sem
     // ela, todo request batia direto no redirect pra /login antes de chegar na rota, e as duas
     // rotas de cron nunca funcionaram de verdade.
-    "/((?!api/webhook/instagram|api/r/|api/site/|api/cron/|_next/static|_next/image|favicon.ico|icon.png|apple-icon.png|manifest.webmanifest|sw.js|reservas/icon.png|reservas/apple-icon.png|reservas-manifest.webmanifest|reservas-logo.png|reservas-icon.png|reservas-splash.mp4|reservas-avatares/|r/|cardapio/|cardapio-fotos/|api/cardapio/adm/|site$).*)",
+    "/((?!api/webhook/instagram|api/webhook/whatsapp|api/r/|api/site/|api/cron/|_next/static|_next/image|favicon.ico|icon.png|apple-icon.png|manifest.webmanifest|sw.js|reservas/icon.png|reservas/apple-icon.png|reservas-manifest.webmanifest|reservas-logo.png|reservas-icon.png|reservas-splash.mp4|reservas-avatares/|r/|cardapio/|cardapio-fotos/|api/cardapio/adm/|site$).*)",
   ],
 };

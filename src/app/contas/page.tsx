@@ -339,6 +339,14 @@ export default async function ContasPage({
     (cardapioDasContas ?? []).map((c) => [c.account_id, Boolean(c.habilitado)])
   );
 
+  // WhatsApp direto: tabela própria (chatbot_whatsapp_contas), mesmo motivo do cardápio acima.
+  const { data: whatsappDasContas } = idsDasContas.length > 0
+    ? await admin.from("chatbot_whatsapp_contas").select("account_id, habilitado").in("account_id", idsDasContas)
+    : { data: [] as { account_id: string; habilitado: boolean }[] };
+  const whatsappHabilitadoPorConta = new Map(
+    (whatsappDasContas ?? []).map((c) => [c.account_id, Boolean(c.habilitado)])
+  );
+
   // Foto de perfil de cada conta — agora cacheada no banco (`chatbot_accounts.foto_perfil_url`) e
   // só buscada de novo na Meta quando estiver velha (ver atualizarFotosDePerfilVencidas), já que a
   // foto de um restaurante quase nunca muda. O access_token só é usado dentro do servidor pra
@@ -625,6 +633,7 @@ export default async function ContasPage({
                     storiesHabilitado={servicos.stories}
                     leadsHabilitado={servicos.leads}
                     cardapioHabilitado={cardapioHabilitadoPorConta.get(conta.id) ?? false}
+                    whatsappHabilitado={whatsappHabilitadoPorConta.get(conta.id) ?? false}
                   />
                 </div>
 

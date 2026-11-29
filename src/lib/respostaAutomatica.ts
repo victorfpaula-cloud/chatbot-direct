@@ -133,7 +133,15 @@ export async function decidirEResponder(
   return { tipoResposta, respostaResumo, erroOcorrido };
 }
 
-async function responderComGemini(
+/**
+ * Exportada (além de usada aqui dentro) pra o webhook do WhatsApp (src/app/api/webhook/whatsapp/
+ * route.ts) reaproveitar exatamente a mesma configuração de Gemini/base de conhecimento/Busca ao
+ * Vivo de uma conta, sem duplicar essa lógica — pedido explícito do Victor (28/11/2026): WhatsApp
+ * usa a MESMA base de conhecimento do Instagram, só um canal a mais. `conta.access_token` não é
+ * usado aqui dentro (só pela função que manda a mensagem de volta, que no caso do WhatsApp é
+ * outra, enviarMensagemWhatsApp) — pode receber qualquer valor não-vazio.
+ */
+export async function responderComGemini(
   admin: Admin,
   conta: Conta,
   idDoCliente: string,
