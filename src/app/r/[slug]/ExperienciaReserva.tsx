@@ -341,6 +341,11 @@ export function ExperienciaReserva({ slug, config }: { slug: string; config: Con
       return dataISO === hojeISOStr && new Date().getHours() >= HORA_LIMITE_ALMOCO;
     }
 
+    // Conta que só oferece um dos dois períodos (ex: Road, só jantar — ver periodosHabilitados em
+    // src/lib/reservaExterna.ts) — nem pergunta nunca, independente da hora. Diferente de
+    // soSobrouJantar acima, que é por horário do dia e só vale quando os dois estão disponíveis.
+    const periodoUnico = config.periodosHabilitados.length === 1 ? config.periodosHabilitados[0] : null;
+
     const btnDiaContinuar = q<HTMLButtonElement>("#btn-dia-continuar")!;
     btnDiaContinuar.addEventListener("click", (e) => {
       ondularBotao(btnDiaContinuar, e);
@@ -354,8 +359,8 @@ export function ExperienciaReserva({ slug, config }: { slug: string; config: Con
         }, 180);
         return;
       }
-      if (soSobrouJantar(dados.dataEscolhida)) {
-        dados.periodo = "jantar";
+      if (periodoUnico || soSobrouJantar(dados.dataEscolhida)) {
+        dados.periodo = periodoUnico ?? "jantar";
         setTimeout(() => {
           montarCadeiras();
           trocar("pessoas");
@@ -977,24 +982,28 @@ export function ExperienciaReserva({ slug, config }: { slug: string; config: Con
             ) : (
               <div className={`${styles.cartaoVidro} ${styles.elem}`}>
                 <div className={styles.opcoes}>
-                  <button className={`${styles.opcao} ${styles.elem}`} data-valor="almoco">
-                    <span className={styles.tecla}>
-                      <svg>
-                        <use href="#icone-sol" />
-                      </svg>
-                    </span>
-                    Almoço
-                    <span className={styles.check}>✓</span>
-                  </button>
-                  <button className={`${styles.opcao} ${styles.elem}`} data-valor="jantar">
-                    <span className={styles.tecla}>
-                      <svg>
-                        <use href="#icone-lua" />
-                      </svg>
-                    </span>
-                    Jantar
-                    <span className={styles.check}>✓</span>
-                  </button>
+                  {config.periodosHabilitados.includes("almoco") && (
+                    <button className={`${styles.opcao} ${styles.elem}`} data-valor="almoco">
+                      <span className={styles.tecla}>
+                        <svg>
+                          <use href="#icone-sol" />
+                        </svg>
+                      </span>
+                      Almoço
+                      <span className={styles.check}>✓</span>
+                    </button>
+                  )}
+                  {config.periodosHabilitados.includes("jantar") && (
+                    <button className={`${styles.opcao} ${styles.elem}`} data-valor="jantar">
+                      <span className={styles.tecla}>
+                        <svg>
+                          <use href="#icone-lua" />
+                        </svg>
+                      </span>
+                      Jantar
+                      <span className={styles.check}>✓</span>
+                    </button>
+                  )}
                 </div>
               </div>
             )}

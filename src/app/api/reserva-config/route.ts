@@ -26,6 +26,8 @@ export async function POST(request: NextRequest) {
     formData.get("reserva_horarios")?.toString(),
     null
   );
+  const reservaPeriodoAlmocoHabilitado = formData.get("reserva_periodo_almoco_habilitado") === "on";
+  const reservaPeriodoJantarHabilitado = formData.get("reserva_periodo_jantar_habilitado") === "on";
   const reservaRegrasTexto = formData.get("reserva_regras_texto")?.toString() ?? "";
   const reservaMensagemLimiteMaximo =
     formData.get("reserva_mensagem_limite_maximo")?.toString() ?? "";
@@ -107,6 +109,11 @@ export async function POST(request: NextRequest) {
       palavra_chave_reserva: palavraChaveReserva || null,
       reserva_modo: reservaModo,
       reserva_horarios: reservaHorarios,
+      // Nunca grava os dois desligados ao mesmo tempo (travaria o fluxo de reserva inteiro da
+      // conta) — se a pessoa desmarcar os dois por engano, volta pros dois ligados, igual sempre
+      // foi (ver periodosHabilitadosDaConta em src/lib/reservas.ts, que já tem a mesma guarda).
+      reserva_periodo_almoco_habilitado: reservaPeriodoAlmocoHabilitado || !reservaPeriodoJantarHabilitado,
+      reserva_periodo_jantar_habilitado: reservaPeriodoJantarHabilitado || !reservaPeriodoAlmocoHabilitado,
       reserva_regras_texto: reservaRegrasTexto || null,
       reserva_limite_normal: reservaLimiteNormal,
       reserva_limite_maximo: reservaLimiteMaximo,

@@ -36,7 +36,7 @@ export default async function ReservaConfigPage({
   const { data: config } = await admin
     .from("chatbot_account_settings")
     .select(
-      "palavra_chave_reserva, reserva_habilitada, reserva_regras_texto, reserva_limite_normal, reserva_limite_maximo, reserva_limite_maximo_jantar, reserva_mensagem_limite_maximo, reserva_cutoff_horario, reserva_pausa_ativa, reserva_pausa_data, reserva_pausa_mensagem, google_sheet_id, reserva_msg_inicial, reserva_msg_pergunta_data, reserva_msg_pergunta_periodo, reserva_msg_pergunta_pessoas, reserva_msg_pergunta_whatsapp, reserva_msg_confirmada, reserva_msg_recusada, reserva_datas_bloqueadas, palavra_chave_alterar_reserva, alteracao_cutoff_horario, reserva_lembrete_habilitado, reserva_lembrete_horario, reserva_lembrete_mensagem, reserva_admin_whatsapp, reserva_modo, reserva_horarios"
+      "palavra_chave_reserva, reserva_habilitada, reserva_regras_texto, reserva_limite_normal, reserva_limite_maximo, reserva_limite_maximo_jantar, reserva_mensagem_limite_maximo, reserva_cutoff_horario, reserva_pausa_ativa, reserva_pausa_data, reserva_pausa_mensagem, google_sheet_id, reserva_msg_inicial, reserva_msg_pergunta_data, reserva_msg_pergunta_periodo, reserva_msg_pergunta_pessoas, reserva_msg_pergunta_whatsapp, reserva_msg_confirmada, reserva_msg_recusada, reserva_datas_bloqueadas, palavra_chave_alterar_reserva, alteracao_cutoff_horario, reserva_lembrete_habilitado, reserva_lembrete_horario, reserva_lembrete_mensagem, reserva_admin_whatsapp, reserva_modo, reserva_horarios, reserva_periodo_almoco_habilitado, reserva_periodo_jantar_habilitado"
     )
     .eq("account_id", params.id)
     .maybeSingle();
@@ -157,6 +157,33 @@ export default async function ReservaConfigPage({
             <option value="periodo">Por período (Almoço/Jantar)</option>
             <option value="horario">Por horário livre</option>
           </select>
+
+          <div className="mt-4 flex flex-col gap-2">
+            <label className="flex items-center gap-2 text-sm text-neutral-200">
+              <input
+                type="checkbox"
+                name="reserva_periodo_almoco_habilitado"
+                defaultChecked={config?.reserva_periodo_almoco_habilitado ?? true}
+                className={CLASSE_CHECKBOX}
+              />
+              Oferecer Almoço
+            </label>
+            <label className="flex items-center gap-2 text-sm text-neutral-200">
+              <input
+                type="checkbox"
+                name="reserva_periodo_jantar_habilitado"
+                defaultChecked={config?.reserva_periodo_jantar_habilitado ?? true}
+                className={CLASSE_CHECKBOX}
+              />
+              Oferecer Jantar
+            </label>
+            <p className={CLASSE_AJUDA}>
+              Só vale no modo &quot;Por período&quot; — pra quem só funciona num dos dois (ex: um
+              lugar que só abre à noite), desmarque o que não existe aqui: o bot nem pergunta mais
+              Almoço ou Jantar, já segue direto pra quantidade de pessoas. Desmarcando os dois por
+              engano, o sistema ignora e volta a oferecer os dois normalmente.
+            </p>
+          </div>
         </div>
 
         <div className={CLASSE_SECAO}>

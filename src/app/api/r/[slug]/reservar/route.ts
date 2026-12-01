@@ -77,6 +77,9 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     }
   } else if (periodoBruto !== "almoco" && periodoBruto !== "jantar") {
     return NextResponse.json({ ok: false, mensagem: "Dados inválidos." }, { status: 400 });
+  } else if (!config.periodosHabilitados.includes(periodoBruto)) {
+    // Mesma defesa de /disponibilidade — última checagem antes de gravar de verdade.
+    return NextResponse.json({ ok: false, mensagem: "Esse período não está disponível." });
   }
 
   const dados = {

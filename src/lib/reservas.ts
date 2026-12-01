@@ -478,13 +478,20 @@ async function perguntarData(
   await enviarMensagemComBotoes(conta.access_token, idDoCliente, `${aviso}${perguntaBase}`, botoes);
 }
 
-async function perguntarPeriodo(conta: Conta, idDoCliente: string, mensagemPergunta?: string | null) {
+async function perguntarPeriodo(
+  conta: Conta,
+  idDoCliente: string,
+  mensagemPergunta: string | null | undefined,
+  periodosHabilitados: Array<"almoco" | "jantar">
+) {
   const texto = mensagemPergunta?.trim() || "É pro Almoço ou Jantar?";
 
-  await enviarMensagemComBotoes(conta.access_token, idDoCliente, texto, [
-    { titulo: "Almoço", payload: RESERVA_PERIODO_ALMOCO },
-    { titulo: "Jantar", payload: RESERVA_PERIODO_JANTAR },
-  ]);
+  const botoes = [
+    ...(periodosHabilitados.includes("almoco") ? [{ titulo: "Almoço", payload: RESERVA_PERIODO_ALMOCO }] : []),
+    ...(periodosHabilitados.includes("jantar") ? [{ titulo: "Jantar", payload: RESERVA_PERIODO_JANTAR }] : []),
+  ];
+
+  await enviarMensagemComBotoes(conta.access_token, idDoCliente, texto, botoes);
 }
 
 /** Equivalente a `perguntarPeriodo`, só que pro modo "horário livre" — sem botões (o cliente
@@ -505,15 +512,37 @@ async function avancarParaPeriodoOuHorario(
   conta: Conta,
   idDoCliente: string,
   dados: any,
-  config: { reserva_modo?: string | null; reserva_msg_pergunta_periodo?: string | null } | null | undefined
+  config:
+    | {
+        reserva_modo?: string | null;
+        reserva_msg_pergunta_periodo?: string | null;
+        reserva_msg_pergunta_pessoas?: string | null;
+        reserva_periodo_almoco_habilitado?: boolean | null;
+        reserva_periodo_jantar_habilitado?: boolean | null;
+      }
+    | null
+    | undefined
 ) {
   if (config?.reserva_modo === "horario") {
     await atualizarEtapa(admin, conversa.id, "horario_livre", dados);
     await perguntarHorarioLivre(conta, idDoCliente, config?.reserva_msg_pergunta_periodo);
-  } else {
-    await atualizarEtapa(admin, conversa.id, "periodo", dados);
-    await perguntarPeriodo(conta, idDoCliente, config?.reserva_msg_pergunta_periodo);
+    return;
   }
+
+  const periodosHabilitados = periodosHabilitadosDaConta(config);
+
+  if (periodosHabilitados.length === 1) {
+    // Só um período oferecido (ex: Road, só jantar) — nem pergunta, já segue direto pra
+    // quantidade de pessoas, exatamente como se a pessoa já tivesse respondido.
+    dados.periodo = periodosHabilitados[0];
+    await atualizarEtapa(admin, conversa.id, "pessoas", dados);
+    const perguntaPessoas = config?.reserva_msg_pergunta_pessoas?.trim() || "Pra quantas pessoas é a reserva?";
+    await enviarMensagemDirect(conta.access_token, idDoCliente, perguntaPessoas);
+    return;
+  }
+
+  await atualizarEtapa(admin, conversa.id, "periodo", dados);
+  await perguntarPeriodo(conta, idDoCliente, config?.reserva_msg_pergunta_periodo, periodosHabilitados);
 }
 
 async function continuarFluxo(
@@ -742,20 +771,26 @@ async function continuarFluxo(
     }
 
     case "periodo": {
+      const { data: configPeriodo } = await buscarConfig(admin, conta.id);
+      const periodosHabilitados = periodosHabilitadosDaConta(configPeriodo);
       const periodo = interpretarPeriodo(payloadDoBotao, textoDaMensagem);
-      if (!periodo) {
+
+      // Segunda checagem (além de avancarParaPeriodoOuHorario só oferecer os botões habilitados)
+      // — cobre quem digita "almoço" na mão mesmo sem o botão aparecer, numa conta que desligou o
+      // almoço.
+      if (!periodo || !periodosHabilitados.includes(periodo)) {
+        const opcoesTexto = periodosHabilitados.map((p) => (p === "almoco" ? "Almoço" : "Jantar")).join(" ou ");
         await enviarMensagemDirect(
           conta.access_token,
           idDoCliente,
-          "Não entendi — é pro Almoço ou Jantar?" + SUGESTAO_DE_CANCELAR
+          `Não entendi — é pro ${opcoesTexto}?` + SUGESTAO_DE_CANCELAR
         );
         return;
       }
       dados.periodo = periodo;
       await atualizarEtapa(admin, conversa.id, "pessoas", dados);
 
-      const { data: config } = await buscarConfig(admin, conta.id);
-      const perguntaPessoas = config?.reserva_msg_pergunta_pessoas?.trim() || "Pra quantas pessoas é a reserva?";
+      const perguntaPessoas = configPeriodo?.reserva_msg_pergunta_pessoas?.trim() || "Pra quantas pessoas é a reserva?";
       await enviarMensagemDirect(conta.access_token, idDoCliente, perguntaPessoas);
       return;
     }
@@ -1134,7 +1169,7 @@ export async function buscarConfig(admin: Admin, accountId: string) {
   const resultado = await admin
     .from("chatbot_account_settings")
     .select(
-      "reserva_habilitada, reserva_pausa_ativa, reserva_pausa_mensagem, reserva_regras_texto, reserva_mensagem_limite_maximo, reserva_limite_maximo, reserva_limite_maximo_jantar, reserva_cutoff_horario, google_sheet_id, reserva_msg_inicial, reserva_msg_pergunta_data, reserva_msg_pergunta_periodo, reserva_msg_pergunta_pessoas, reserva_msg_pergunta_whatsapp, reserva_msg_confirmada, reserva_msg_recusada, reserva_datas_bloqueadas, reserva_modo, reserva_horarios"
+      "reserva_habilitada, reserva_pausa_ativa, reserva_pausa_mensagem, reserva_regras_texto, reserva_mensagem_limite_maximo, reserva_limite_maximo, reserva_limite_maximo_jantar, reserva_cutoff_horario, google_sheet_id, reserva_msg_inicial, reserva_msg_pergunta_data, reserva_msg_pergunta_periodo, reserva_msg_pergunta_pessoas, reserva_msg_pergunta_whatsapp, reserva_msg_confirmada, reserva_msg_recusada, reserva_datas_bloqueadas, reserva_modo, reserva_horarios, reserva_periodo_almoco_habilitado, reserva_periodo_jantar_habilitado"
     )
     .eq("account_id", accountId)
     .maybeSingle();
@@ -1187,6 +1222,29 @@ function interpretarPeriodo(payload: string | undefined, texto: string | undefin
   if (t.includes("almoc")) return "almoco";
   if (t.includes("jant")) return "jantar";
   return null;
+}
+
+/**
+ * Quais períodos essa conta realmente oferece — pedido do Victor (01/12/2026): lugar que só abre
+ * à noite (ex: Road) não deveria nem ser perguntado "almoço ou jantar?", já que almoço nunca é uma
+ * opção de verdade pra ele. Só vale no modo "Por período" (`reserva_modo !== "horario"`) — o modo
+ * "Por horário livre" (ex: Stop Bike) já não usa Almoço/Jantar nenhum, essas colunas não entram
+ * nele. As duas colunas nascem `true` (ver migration) — conta antiga, sem nunca ter mexido nisso,
+ * continua oferecendo os dois exatamente como sempre ofereceu. Nunca devolve os dois desligados:
+ * se por algum motivo isso acontecer (não deveria, a tela de configuração não deixa desmarcar os
+ * dois), trata como se nenhuma preferência tivesse sido salva e oferece os dois — mais seguro que
+ * travar o fluxo de reserva inteiro de uma conta por causa de um estado impossível.
+ */
+export function periodosHabilitadosDaConta(
+  config:
+    | { reserva_periodo_almoco_habilitado?: boolean | null; reserva_periodo_jantar_habilitado?: boolean | null }
+    | null
+    | undefined
+): Array<"almoco" | "jantar"> {
+  const almoco = config?.reserva_periodo_almoco_habilitado !== false;
+  const jantar = config?.reserva_periodo_jantar_habilitado !== false;
+  if (!almoco && !jantar) return ["almoco", "jantar"];
+  return [...(almoco ? (["almoco"] as const) : []), ...(jantar ? (["jantar"] as const) : [])];
 }
 
 function interpretarQuantidade(texto: string | undefined): number | null {

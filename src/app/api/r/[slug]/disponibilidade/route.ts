@@ -78,6 +78,10 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     }
   } else if (periodoBruto !== "almoco" && periodoBruto !== "jantar") {
     return NextResponse.json({ erro: "dados inválidos" }, { status: 400 });
+  } else if (!config.periodosHabilitados.includes(periodoBruto)) {
+    // Defesa igual à do fluxo do Instagram (ver case "periodo" em src/lib/reservas.ts) — a tela já
+    // não mostra o botão do período desligado, isso aqui cobre quem chamar a rota direto.
+    return NextResponse.json({ permitido: false, mensagem: "Esse período não está disponível." });
   }
 
   const { data: configCompleto } = await buscarConfig(admin, conta.id);
