@@ -1,6 +1,7 @@
 import { criarClienteAdmin } from "@/lib/supabase/admin";
 import { Interruptor } from "@/app/contas/Interruptor";
 import DatasBloqueadasEditor from "./DatasBloqueadasEditor";
+import DiasFechadosEditor from "./DiasFechadosEditor";
 import WhatsAppsAdminEditor from "./WhatsAppsAdminEditor";
 import CorDeDestaqueEditor from "./CorDeDestaqueEditor";
 import LinkExternoEditor from "../LinkExternoEditor";
@@ -36,7 +37,7 @@ export default async function ReservaConfigPage({
   const { data: config } = await admin
     .from("chatbot_account_settings")
     .select(
-      "palavra_chave_reserva, reserva_habilitada, reserva_regras_texto, reserva_limite_normal, reserva_limite_maximo, reserva_limite_maximo_jantar, reserva_mensagem_limite_maximo, reserva_cutoff_horario, reserva_pausa_ativa, reserva_pausa_data, reserva_pausa_mensagem, google_sheet_id, reserva_msg_inicial, reserva_msg_pergunta_data, reserva_msg_pergunta_periodo, reserva_msg_pergunta_pessoas, reserva_msg_pergunta_whatsapp, reserva_msg_confirmada, reserva_msg_recusada, reserva_datas_bloqueadas, palavra_chave_alterar_reserva, alteracao_cutoff_horario, reserva_lembrete_habilitado, reserva_lembrete_horario, reserva_lembrete_mensagem, reserva_admin_whatsapp, reserva_modo, reserva_horarios, reserva_periodo_almoco_habilitado, reserva_periodo_jantar_habilitado"
+      "palavra_chave_reserva, reserva_habilitada, reserva_regras_texto, reserva_limite_normal, reserva_limite_maximo, reserva_limite_maximo_jantar, reserva_mensagem_limite_maximo, reserva_cutoff_horario, reserva_pausa_ativa, reserva_pausa_data, reserva_pausa_mensagem, google_sheet_id, reserva_msg_inicial, reserva_msg_pergunta_data, reserva_msg_pergunta_periodo, reserva_msg_pergunta_pessoas, reserva_msg_pergunta_whatsapp, reserva_msg_confirmada, reserva_msg_recusada, reserva_datas_bloqueadas, palavra_chave_alterar_reserva, alteracao_cutoff_horario, reserva_lembrete_habilitado, reserva_lembrete_horario, reserva_lembrete_mensagem, reserva_admin_whatsapp, reserva_modo, reserva_horarios, reserva_periodo_almoco_habilitado, reserva_periodo_jantar_habilitado, reserva_dias_fechados"
     )
     .eq("account_id", params.id)
     .maybeSingle();
@@ -183,6 +184,21 @@ export default async function ReservaConfigPage({
               Almoço ou Jantar, já segue direto pra quantidade de pessoas. Desmarcando os dois por
               engano, o sistema ignora e volta a oferecer os dois normalmente.
             </p>
+          </div>
+
+          <div className="mt-5">
+            <label className={CLASSE_RÓTULO}>Dias da semana fechados</label>
+            <p className={CLASSE_AJUDA}>
+              Só vale no modo &quot;Por período&quot; — marque os dias em que esse restaurante não
+              abre (ex: fechado toda segunda). Nesses dias, o calendário (Instagram, WhatsApp e o
+              link externo) nem deixa escolher a data.
+            </p>
+            <div className="mt-2">
+              <DiasFechadosEditor
+                nome="reserva_dias_fechados"
+                valorInicial={Array.isArray(config?.reserva_dias_fechados) ? config.reserva_dias_fechados : []}
+              />
+            </div>
           </div>
         </div>
 

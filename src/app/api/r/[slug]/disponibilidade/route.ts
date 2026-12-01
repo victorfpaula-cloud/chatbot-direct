@@ -3,6 +3,7 @@ import { criarClienteAdmin } from "@/lib/supabase/admin";
 import {
   buscarConfig,
   cabeNoLimite,
+  diaDaSemanaFechado,
   formatarHoraMinuto,
   janelaDoDiaDaSemana,
   limiteMaximoDoPeriodo,
@@ -49,6 +50,9 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   }
   if (config.datasBloqueadas.includes(data)) {
     return NextResponse.json({ permitido: false, mensagem: "Não temos reservas nessa data." });
+  }
+  if (diaDaSemanaFechado(config.diasDaSemanaFechados, data)) {
+    return NextResponse.json({ permitido: false, mensagem: "Não atendemos nesse dia da semana." });
   }
 
   const modoHorarioLivre = config.modo === "horario";

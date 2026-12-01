@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import crypto from "node:crypto";
 import { criarClienteAdmin } from "@/lib/supabase/admin";
 import {
+  diaDaSemanaFechado,
   formatarHoraMinuto,
   janelaDoDiaDaSemana,
   minutosDoDia,
@@ -47,7 +48,12 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   if (!config.aceitaReservas) {
     return NextResponse.json({ ok: false, mensagem: config.mensagemFechado });
   }
-  if (data < hojeISO() || (data === hojeISO() && config.hojeFechadoPorHorario) || config.datasBloqueadas.includes(data)) {
+  if (
+    data < hojeISO() ||
+    (data === hojeISO() && config.hojeFechadoPorHorario) ||
+    config.datasBloqueadas.includes(data) ||
+    diaDaSemanaFechado(config.diasDaSemanaFechados, data)
+  ) {
     return NextResponse.json({ ok: false, mensagem: "Essa data não está mais disponível — escolha outra." });
   }
 

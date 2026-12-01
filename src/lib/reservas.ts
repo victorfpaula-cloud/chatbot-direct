@@ -57,6 +57,35 @@ export function janelaDoDiaDaSemana(
   return janela && janela.ativo ? janela : null;
 }
 
+/**
+ * Dia da semana sem reserva nenhuma (ex: Bar do Rodi, fechado todo domingo) — pedido do Victor
+ * (01/12/2026): no modo "Por período" o calendário aceitava qualquer dia da semana, mesmo
+ * configurado como fechado, porque só o modo "Por horário livre" olhava pra isso (ver
+ * janelaDoDiaDaSemana acima, que usa `reserva_horarios`). De propósito uma coluna SEPARADA
+ * (`reserva_dias_fechados`, só números de 0 a 6) em vez de reaproveitar `reserva_horarios`: essa
+ * já vinha com um valor padrão (seg-sex ativo, fim de semana não) usado só pra desenhar o editor
+ * de "Horário de funcionamento" na tela — várias contas no modo "Por período" (ex: Único) têm esse
+ * valor salvo sem nunca terem mexido nele de propósito. Se o modo "Por período" passasse a olhar
+ * pra `reserva_horarios` também, essas contas teriam fim de semana bloqueado do nada. Nasce vazia
+ * (nenhum dia fechado) pra toda conta — zero mudança de comportamento até alguém preencher.
+ */
+export function diaDaSemanaFechado(diasFechados: number[] | null | undefined, dataISO: string): boolean {
+  if (!Array.isArray(diasFechados) || diasFechados.length === 0) return false;
+  const [ano, mes, dia] = dataISO.split("-").map((v) => parseInt(v, 10));
+  const diaDaSemana = new Date(Date.UTC(ano, mes - 1, dia)).getUTCDay();
+  return diasFechados.includes(diaDaSemana);
+}
+
+/** Só vale no modo "Por período" — no modo "Por horário livre" quem decide dia fechado é
+ * `reserva_horarios` (ver janelaDoDiaDaSemana), não essa coluna. */
+function diaFechadoNoModoPeriodo(
+  config: { reserva_modo?: string | null; reserva_dias_fechados?: number[] | null } | null | undefined,
+  dataISO: string
+): boolean {
+  if (config?.reserva_modo === "horario") return false;
+  return diaDaSemanaFechado(config?.reserva_dias_fechados, dataISO);
+}
+
 /** Entende um horário digitado livre (ex: "20h", "20:00", "20h30", "8:30") — sempre 24h, nunca
  * pede pra especificar manhã/tarde/noite (a janela configurada já deixa isso implícito: ninguém
  * configura janela de reserva de madrugada). `null` se não conseguir reconhecer nada parecido com
@@ -136,7 +165,7 @@ export async function processarMensagemDeReserva(
   const { data: config, error: erroAoBuscarConfig } = await admin
     .from("chatbot_account_settings")
     .select(
-      "palavra_chave_reserva, reserva_habilitada, reserva_pausa_ativa, reserva_pausa_mensagem, reserva_cutoff_horario, reserva_msg_inicial, reserva_msg_pergunta_data, reserva_datas_bloqueadas, palavra_chave_alterar_reserva, alteracao_cutoff_horario"
+      "palavra_chave_reserva, reserva_habilitada, reserva_pausa_ativa, reserva_pausa_mensagem, reserva_cutoff_horario, reserva_msg_inicial, reserva_msg_pergunta_data, reserva_datas_bloqueadas, palavra_chave_alterar_reserva, alteracao_cutoff_horario, reserva_modo, reserva_dias_fechados"
     )
     .eq("account_id", conta.id)
     .maybeSingle();
@@ -233,7 +262,8 @@ export async function processarMensagemDeReserva(
       config?.reserva_cutoff_horario ?? null,
       config?.reserva_msg_inicial ?? null,
       config?.reserva_msg_pergunta_data ?? null,
-      config?.reserva_datas_bloqueadas ?? null
+      config?.reserva_datas_bloqueadas ?? null,
+      config?.reserva_modo !== "horario" ? config?.reserva_dias_fechados ?? null : null
     );
     return true;
   }
@@ -417,7 +447,8 @@ async function iniciarFluxo(
   cutoff: string | null,
   mensagemInicial: string | null,
   mensagemPerguntaData: string | null,
-  datasBloqueadasTexto: string | null
+  datasBloqueadasTexto: string | null,
+  diasFechados: number[] | null
 ) {
   const perfil = await buscarPerfilDoCliente(conta.access_token, idDoCliente);
 
@@ -437,7 +468,7 @@ async function iniciarFluxo(
     await enviarMensagemDirect(conta.access_token, idDoCliente, saudacao);
   }
 
-  await perguntarData(conta, idDoCliente, cutoff, mensagemPerguntaData, datasBloqueadasTexto);
+  await perguntarData(conta, idDoCliente, cutoff, mensagemPerguntaData, datasBloqueadasTexto, diasFechados);
 }
 
 async function perguntarData(
@@ -445,7 +476,8 @@ async function perguntarData(
   idDoCliente: string,
   cutoff: string | null,
   mensagemPergunta?: string | null,
-  datasBloqueadasTexto?: string | null
+  datasBloqueadasTexto?: string | null,
+  diasFechados?: number[] | null
 ) {
   const agora = agoraEmSaoPaulo();
   const hojeFechadoPorHorario = passouDoCutoff(cutoff, agora.hora, agora.minuto);
@@ -457,8 +489,13 @@ async function perguntarData(
   const hojeBloqueadoPorData = !!datasBloqueadas?.has(paraISO(agora));
   const amanhaBloqueadaPorData = !!datasBloqueadas?.has(paraISO(somarDias(agora, 1)));
 
-  const esconderHoje = hojeFechadoPorHorario || hojeBloqueadoPorData;
-  const esconderAmanha = amanhaBloqueadaPorData;
+  // Dia da semana sempre fechado (ex: Bar do Rodi, domingo — ver diaDaSemanaFechado) — só chega
+  // preenchido quando a conta está no modo "Por período" (quem chama já filtra isso).
+  const hojeFechadoPorDiaSemana = diaDaSemanaFechado(diasFechados, paraISO(agora));
+  const amanhaFechadaPorDiaSemana = diaDaSemanaFechado(diasFechados, paraISO(somarDias(agora, 1)));
+
+  const esconderHoje = hojeFechadoPorHorario || hojeBloqueadoPorData || hojeFechadoPorDiaSemana;
+  const esconderAmanha = amanhaBloqueadaPorData || amanhaFechadaPorDiaSemana;
 
   const botoes = [
     ...(esconderHoje ? [] : [{ titulo: "Hoje", payload: RESERVA_DATA_HOJE }]),
@@ -650,7 +687,7 @@ async function continuarFluxo(
       const dataEscolhida = escolha === "hoje" ? agora : somarDias(agora, 1);
       const dataEscolhidaISO = paraISO(dataEscolhida);
 
-      if (estaBloqueada(dataEscolhidaISO, config?.reserva_datas_bloqueadas)) {
+      if (estaBloqueada(dataEscolhidaISO, config?.reserva_datas_bloqueadas) || diaFechadoNoModoPeriodo(config, dataEscolhidaISO)) {
         await enviarMensagemDirect(
           conta.access_token,
           idDoCliente,
@@ -663,7 +700,8 @@ async function continuarFluxo(
           idDoCliente,
           config?.reserva_cutoff_horario ?? null,
           config?.reserva_msg_pergunta_data,
-          config?.reserva_datas_bloqueadas
+          config?.reserva_datas_bloqueadas,
+          config?.reserva_modo !== "horario" ? config?.reserva_dias_fechados ?? null : null
         );
         return;
       }
@@ -706,7 +744,7 @@ async function continuarFluxo(
         return;
       }
 
-      if (estaBloqueada(dataLivreISO, config?.reserva_datas_bloqueadas)) {
+      if (estaBloqueada(dataLivreISO, config?.reserva_datas_bloqueadas) || diaFechadoNoModoPeriodo(config, dataLivreISO)) {
         await enviarMensagemDirect(
           conta.access_token,
           idDoCliente,
@@ -1169,7 +1207,7 @@ export async function buscarConfig(admin: Admin, accountId: string) {
   const resultado = await admin
     .from("chatbot_account_settings")
     .select(
-      "reserva_habilitada, reserva_pausa_ativa, reserva_pausa_mensagem, reserva_regras_texto, reserva_mensagem_limite_maximo, reserva_limite_maximo, reserva_limite_maximo_jantar, reserva_cutoff_horario, google_sheet_id, reserva_msg_inicial, reserva_msg_pergunta_data, reserva_msg_pergunta_periodo, reserva_msg_pergunta_pessoas, reserva_msg_pergunta_whatsapp, reserva_msg_confirmada, reserva_msg_recusada, reserva_datas_bloqueadas, reserva_modo, reserva_horarios, reserva_periodo_almoco_habilitado, reserva_periodo_jantar_habilitado"
+      "reserva_habilitada, reserva_pausa_ativa, reserva_pausa_mensagem, reserva_regras_texto, reserva_mensagem_limite_maximo, reserva_limite_maximo, reserva_limite_maximo_jantar, reserva_cutoff_horario, google_sheet_id, reserva_msg_inicial, reserva_msg_pergunta_data, reserva_msg_pergunta_periodo, reserva_msg_pergunta_pessoas, reserva_msg_pergunta_whatsapp, reserva_msg_confirmada, reserva_msg_recusada, reserva_datas_bloqueadas, reserva_modo, reserva_horarios, reserva_periodo_almoco_habilitado, reserva_periodo_jantar_habilitado, reserva_dias_fechados"
     )
     .eq("account_id", accountId)
     .maybeSingle();

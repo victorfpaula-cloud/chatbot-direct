@@ -28,6 +28,12 @@ export async function POST(request: NextRequest) {
   );
   const reservaPeriodoAlmocoHabilitado = formData.get("reserva_periodo_almoco_habilitado") === "on";
   const reservaPeriodoJantarHabilitado = formData.get("reserva_periodo_jantar_habilitado") === "on";
+  // DiasFechadosEditor.tsx manda números (0=domingo...6=sábado) separados por vírgula num campo
+  // escondido só — nunca chega nada fora de 0-6 por ali, mas filtra mesmo assim por segurança.
+  const reservaDiasFechados = (formData.get("reserva_dias_fechados")?.toString() ?? "")
+    .split(",")
+    .map((v) => parseInt(v.trim(), 10))
+    .filter((v) => Number.isInteger(v) && v >= 0 && v <= 6);
   const reservaRegrasTexto = formData.get("reserva_regras_texto")?.toString() ?? "";
   const reservaMensagemLimiteMaximo =
     formData.get("reserva_mensagem_limite_maximo")?.toString() ?? "";
@@ -114,6 +120,7 @@ export async function POST(request: NextRequest) {
       // foi (ver periodosHabilitadosDaConta em src/lib/reservas.ts, que já tem a mesma guarda).
       reserva_periodo_almoco_habilitado: reservaPeriodoAlmocoHabilitado || !reservaPeriodoJantarHabilitado,
       reserva_periodo_jantar_habilitado: reservaPeriodoJantarHabilitado || !reservaPeriodoAlmocoHabilitado,
+      reserva_dias_fechados: reservaDiasFechados,
       reserva_regras_texto: reservaRegrasTexto || null,
       reserva_limite_normal: reservaLimiteNormal,
       reserva_limite_maximo: reservaLimiteMaximo,

@@ -295,10 +295,15 @@ export function ExperienciaReserva({ slug, config }: { slug: string; config: Con
         // data na hora de confirmar (ver janelaDoDiaDaSemana em reservas.ts/reservar/route.ts),
         // isso aqui só deixa visualmente apagado e não clicável, igual já era pra dia passado.
         const bloqueadoPorDiaSemana = config.modo === "horario" && !janelaDoDiaDaSemanaCliente(config.horarios, iso);
+        // Modo "por período": dia da semana sempre fechado (ex: Road, nunca abre domingo) — ver
+        // diasDaSemanaFechados em src/lib/reservaExterna.ts (vazio no modo "horario", que já usa
+        // bloqueadoPorDiaSemana acima pra isso).
+        const bloqueadoPorDiaSemanaFechado = config.diasDaSemanaFechados.includes(dataCel.getDay());
         const ehPassado = dataCel < hoje;
-        const naoClicavel = ehPassado || bloqueadoPorDiaSemana;
+        const naoClicavel = ehPassado || bloqueadoPorDiaSemana || bloqueadoPorDiaSemanaFechado;
         if (ehPassado) btn.classList.add(styles.passado);
-        else if (bloqueadoPorData || bloqueadoPorHorario || bloqueadoPorDiaSemana) btn.classList.add(styles.bloqueado);
+        else if (bloqueadoPorData || bloqueadoPorHorario || bloqueadoPorDiaSemana || bloqueadoPorDiaSemanaFechado)
+          btn.classList.add(styles.bloqueado);
         if (ehHoje) btn.classList.add(styles.hoje);
         if (iso === dados.dataEscolhida) btn.classList.add(styles.selecionado);
         // Dia passado (ou sem janela nesse dia da semana) só tinha a classe de estilo mais

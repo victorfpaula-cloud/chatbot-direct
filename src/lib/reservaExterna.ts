@@ -61,6 +61,10 @@ export type ConfigPublica = {
   // Pedido do Victor (01/12/2026): conta que só abre à noite (ex: Road) não oferece Almoço.
   // Só vale no modo "periodo" — ver periodosHabilitadosDaConta em src/lib/reservas.ts.
   periodosHabilitados: Array<"almoco" | "jantar">;
+  // Dias da semana (0-6) sem reserva nenhuma, só no modo "periodo" (ver diaDaSemanaFechado em
+  // src/lib/reservas.ts) — no modo "horario" vem sempre vazio, porque lá quem já decide isso é
+  // `horarios` (dia sem janela ativa).
+  diasDaSemanaFechados: number[];
 };
 
 /** Só os campos que a página pública precisa pra desenhar a experiência — nunca token/id interno. */
@@ -102,6 +106,8 @@ export async function montarConfigPublica(admin: Admin, conta: ContaExterna): Pr
     modo: config?.reserva_modo === "horario" ? "horario" : "periodo",
     horarios: Array.isArray(config?.reserva_horarios) ? (config.reserva_horarios as JanelaHorarioDoDia[]) : [],
     periodosHabilitados: periodosHabilitadosDaConta(config),
+    diasDaSemanaFechados:
+      config?.reserva_modo === "horario" ? [] : Array.isArray(config?.reserva_dias_fechados) ? config.reserva_dias_fechados : [],
   };
 }
 
