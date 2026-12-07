@@ -60,11 +60,53 @@ export async function POST(request: NextRequest) {
   return NextResponse.json({ ok: true });
 }
 
+// Quanto tempo o bot fica calado numa conversa depois de uma intervenção humana — mesmo valor de
+// PAUSA_POR_INTERVENCAO_HUMANA_MS em src/lib/respostaAutomatica.ts (é lá que a pausa é CONFERIDA;
+// aqui só é GRAVADA, quando chega o evento is_echo de uma resposta manual).
+async function processarEcoDeMensagem(admin: ReturnType<typeof criarClienteAdmin>, evento: any) {
+  const mensagemOriginal = evento?.message;
+
+  // Echo mandado pelo NOSSO próprio app (enviarMensagemDirect, via Graph API) — é o bot
+  // respondendo sozinho, não uma intervenção humana. A Meta só inclui `app_id` no echo quando
+  // quem mandou foi uma chamada de API de algum app; resposta manual pelo Instagram/Meta Business
+  // Suite (pessoa digitando direto, sem passar por nenhum app) chega SEM esse campo — é esse o
+  // sinal usado aqui pra distinguir as duas coisas.
+  const appIdDoEcho: string | undefined = mensagemOriginal?.app_id;
+  if (appIdDoEcho && appIdDoEcho === process.env.META_APP_ID) {
+    return;
+  }
+
+  // Num echo a direção inverte: quem manda é a página (sender), quem recebe é o cliente
+  // (recipient) — o oposto de uma mensagem normal recebida.
+  const idDaPagina: string | undefined = evento?.sender?.id;
+  const idDoCliente: string | undefined = evento?.recipient?.id;
+  if (!idDaPagina || !idDoCliente) return;
+
+  const { data: conta } = await admin
+    .from("chatbot_accounts")
+    .select("id")
+    .eq("instagram_user_id", idDaPagina)
+    .eq("active", true)
+    .maybeSingle();
+
+  if (!conta) return;
+
+  await admin.from("chatbot_direct_pausas").upsert(
+    {
+      account_id: conta.id,
+      cliente_instagram_scoped_id: idDoCliente,
+      pausado_em: new Date().toISOString(),
+    },
+    { onConflict: "account_id,cliente_instagram_scoped_id" }
+  );
+}
+
 async function processarEventoDeMensagem(admin: ReturnType<typeof criarClienteAdmin>, evento: any) {
   const mensagemOriginal = evento?.message;
   const postback = evento?.postback;
 
   if (mensagemOriginal?.is_echo) {
+    await processarEcoDeMensagem(admin, evento);
     return;
   }
 

@@ -12,6 +12,13 @@ type Admin = ReturnType<typeof criarClienteAdmin>;
 type Conta = { id: string; access_token: string; instagram_username: string | null; page_name: string | null };
 type Mensagem = { text?: string; quick_reply?: { payload: string } };
 
+// Quanto tempo o bot fica calado numa conversa depois de uma intervenção humana (alguém da
+// equipe respondendo manualmente pelo próprio Instagram/Meta Business Suite — pedido do Victor,
+// 07/12/2026) — mesma janela de 24h já usada pro mesmo motivo no WhatsApp (ver
+// PAUSA_POR_RESPOSTA_MANUAL_MS em api/webhook/whatsapp/route.ts). Passado esse tempo sem nova
+// intervenção, o bot volta a responder sozinho, sem precisar de nenhuma ação manual.
+const PAUSA_POR_INTERVENCAO_HUMANA_MS = 24 * 60 * 60 * 1000;
+
 /**
  * Decide como responder a UMA mensagem recebida (reserva → palavra-chave → Gemini, nessa ordem —
  * ver comentário em processarMensagemDeReserva sobre por que a reserva vem antes) e já dispara o
@@ -37,6 +44,24 @@ export async function decidirEResponder(
   let erroOcorrido: unknown = null;
 
   try {
+    // Alguém da equipe respondeu esse cliente manualmente pelo próprio Instagram há menos de 24h
+    // (ver registro da pausa no webhook, a partir do evento is_echo sem app_id nosso) — bot fica
+    // calado com essa pessoa, ela já está sendo atendida por um humano.
+    const { data: pausa } = await admin
+      .from("chatbot_direct_pausas")
+      .select("pausado_em")
+      .eq("account_id", conta.id)
+      .eq("cliente_instagram_scoped_id", idDoCliente)
+      .maybeSingle();
+
+    if (pausa && Date.now() - new Date(pausa.pausado_em).getTime() < PAUSA_POR_INTERVENCAO_HUMANA_MS) {
+      return {
+        tipoResposta: "sem_resposta",
+        respostaResumo: "Bot pausado — intervenção humana recente nessa conversa (resposta manual pelo Instagram).",
+        erroOcorrido: null,
+      };
+    }
+
     const tratadoPeloFluxoDeReserva = await processarMensagemDeReserva(admin, conta, idDoCliente, mensagem);
     // Mesma posição na fila que a Reserva (antes de palavra-chave/Gemini) — só entra em ação de
     // verdade pra conta com leads_habilitado=true (vertical Imobiliário); pra qualquer outra conta
