@@ -73,19 +73,47 @@ export async function decidirEResponder(
     // Alguém da equipe respondeu esse cliente manualmente pelo próprio Instagram há menos de 24h
     // (ver registro da pausa no webhook, a partir do evento is_echo sem app_id nosso) — bot fica
     // calado com essa pessoa, ela já está sendo atendida por um humano.
-    const { data: pausa } = await admin
-      .from("chatbot_direct_pausas")
-      .select("pausado_em")
-      .eq("account_id", conta.id)
-      .eq("cliente_instagram_scoped_id", idDoCliente)
-      .maybeSingle();
+    // Duas travas de segurança: (1) a pausa NUNCA vale no meio de uma reserva em andamento — se a
+    // pessoa está respondendo as perguntas do fluxo, o bot continua, e a pausa (que nesse caso só
+    // pode ser falso positivo) é descartada; (2) qualquer erro ao consultar a pausa significa
+    // "sem pausa" — o bot responde, nunca fica mudo por falha nossa.
+    try {
+      const { data: pausa, error: erroPausa } = await admin
+        .from("chatbot_direct_pausas")
+        .select("pausado_em")
+        .eq("account_id", conta.id)
+        .eq("cliente_instagram_scoped_id", idDoCliente)
+        .maybeSingle();
 
-    if (pausa && Date.now() - new Date(pausa.pausado_em).getTime() < PAUSA_POR_INTERVENCAO_HUMANA_MS) {
-      return {
-        tipoResposta: "sem_resposta",
-        respostaResumo: "Bot pausado — intervenção humana recente nessa conversa (resposta manual pelo Instagram).",
-        erroOcorrido: null,
-      };
+      if (erroPausa) throw erroPausa;
+
+      if (pausa && Date.now() - new Date(pausa.pausado_em).getTime() < PAUSA_POR_INTERVENCAO_HUMANA_MS) {
+        const { data: reservaEmAndamento } = await admin
+          .from("chatbot_conversations")
+          .select("id")
+          .eq("account_id", conta.id)
+          .eq("instagram_scoped_id", idDoCliente)
+          .in("fluxo_atual", ["reserva", "alterar_reserva"])
+          .gte("atualizado_em", new Date(Date.now() - 60 * 60 * 1000).toISOString())
+          .limit(1)
+          .maybeSingle();
+
+        if (reservaEmAndamento) {
+          await admin
+            .from("chatbot_direct_pausas")
+            .delete()
+            .eq("account_id", conta.id)
+            .eq("cliente_instagram_scoped_id", idDoCliente);
+        } else {
+          return {
+            tipoResposta: "sem_resposta",
+            respostaResumo: "Bot pausado — intervenção humana recente nessa conversa (resposta manual pelo Instagram).",
+            erroOcorrido: null,
+          };
+        }
+      }
+    } catch (erroNaChecagemDePausa) {
+      console.error("Falha ao checar pausa do bot — seguindo sem pausa:", erroNaChecagemDePausa);
     }
 
     const tratadoPeloFluxoDeReserva = await processarMensagemDeReserva(admin, conta, idDoCliente, mensagem);

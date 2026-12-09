@@ -59,7 +59,7 @@ export async function enviarMensagemDirect(
     );
   }
 
-  await registrarMidEnviado(resposta);
+  await registrarMidEnviado(resposta, igsidDoCliente);
 }
 
 /**
@@ -69,14 +69,21 @@ export async function enviarMensagemDirect(
  * de cada resposta (e a reserva travava no meio). O webhook ignora o echo cujo mid está aqui.
  * Nunca derruba o envio: se falhar, só perde a proteção dessa mensagem.
  */
-async function registrarMidEnviado(resposta: Response): Promise<void> {
+async function registrarMidEnviado(resposta: Response, igsidDoCliente: string): Promise<void> {
   try {
     const dados = await resposta.json();
     const mid = dados?.message_id;
-    if (typeof mid !== "string" || !mid) return;
 
+    // Mesmo sem mid na resposta, grava a marca "o bot acabou de falar com esse cliente" (usada pelo
+    // webhook como segunda proteção: eco logo depois de uma mensagem do bot nunca vira pausa).
     const admin = criarClienteAdmin();
-    await admin.from("chatbot_direct_mids_enviados").upsert({ mid }, { onConflict: "mid" });
+    await admin.from("chatbot_direct_mids_enviados").upsert(
+      {
+        mid: typeof mid === "string" && mid ? mid : `sem-mid-${igsidDoCliente}-${Date.now()}`,
+        cliente_id: igsidDoCliente,
+      },
+      { onConflict: "mid" }
+    );
   } catch (erro) {
     console.error("Falha ao registrar mid da mensagem enviada pelo bot:", erro);
   }
@@ -136,7 +143,7 @@ export async function enviarMensagemComBotoes(
     );
   }
 
-  await registrarMidEnviado(resposta);
+  await registrarMidEnviado(resposta, igsidDoCliente);
 }
 
 async function tentarBuscarPerfilDoCliente(

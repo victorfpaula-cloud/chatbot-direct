@@ -60,84 +60,113 @@ export async function POST(request: NextRequest) {
   return NextResponse.json({ ok: true });
 }
 
-// Quanto tempo o bot fica calado numa conversa depois de uma intervenção humana — mesmo valor de
-// PAUSA_POR_INTERVENCAO_HUMANA_MS em src/lib/respostaAutomatica.ts (é lá que a pausa é CONFERIDA;
-// aqui só é GRAVADA, quando chega o evento is_echo de uma resposta manual).
+// Pausa do bot quando um HUMANO responde manualmente pelo Instagram. Regra de ouro: na dúvida, NÃO
+// pausa — pausar sem querer deixa o cliente falando sozinho (aconteceu: o eco do próprio bot virava
+// pausa e a reserva travava no meio). Só grava a pausa se TODAS as proteções abaixo passarem, e
+// qualquer erro inesperado aqui resulta em "não pausa". Quanto tempo dura a pausa: mesmo valor de
+// PAUSA_POR_INTERVENCAO_HUMANA_MS em src/lib/respostaAutomatica.ts (lá ela é CONFERIDA).
+const JANELA_ECO_DO_BOT_MS = 90 * 1000;
+const TIMEOUT_RESERVA_EM_ANDAMENTO_MS = 60 * 60 * 1000;
+
 async function processarEcoDeMensagem(admin: ReturnType<typeof criarClienteAdmin>, evento: any) {
-  const mensagemOriginal = evento?.message;
+  try {
+    const mensagemOriginal = evento?.message;
 
-  // Echo mandado pelo NOSSO próprio app (enviarMensagemDirect, via Graph API) — é o bot
-  // respondendo sozinho, não uma intervenção humana. A Meta só inclui `app_id` no echo quando
-  // quem mandou foi uma chamada de API de algum app; resposta manual pelo Instagram/Meta Business
-  // Suite (pessoa digitando direto, sem passar por nenhum app) chega SEM esse campo — é esse o
-  // sinal usado aqui pra distinguir as duas coisas.
-  const appIdDoEcho: string | undefined = mensagemOriginal?.app_id;
-  if (appIdDoEcho && appIdDoEcho === process.env.META_APP_ID) {
-    return;
-  }
+    // 1) Echo mandado pelo NOSSO app (a Meta nem sempre inclui app_id, por isso há mais proteções).
+    const appIdDoEcho: string | undefined = mensagemOriginal?.app_id;
+    if (appIdDoEcho && appIdDoEcho === process.env.META_APP_ID) return;
 
-  // Echo de uma mensagem que o PRÓPRIO bot mandou (mid guardado em enviarMensagemDirect /
-  // enviarMensagemComBotoes): ignora. É o que impedia a reserva de andar — o echo do bot chega sem
-  // app_id, e o bot se pausava sozinho depois de cada pergunta do fluxo. Se não achar de primeira,
-  // espera um instante e confere de novo: o echo pode chegar antes do mid terminar de ser gravado.
-  const midDoEcho: string | undefined = mensagemOriginal?.mid;
-  if (midDoEcho) {
-    const foiEnviadoPeloBot = async () => {
-      const { data } = await admin
+    // Num echo a direção inverte: quem manda é a página (sender), quem recebe é o cliente
+    // (recipient) — o oposto de uma mensagem normal recebida.
+    const idDaPagina: string | undefined = evento?.sender?.id;
+    const idDoCliente: string | undefined = evento?.recipient?.id;
+    if (!idDaPagina || !idDoCliente) return;
+
+    // 2) O mid desse echo é de uma mensagem que o bot mandou, OU o bot acabou de falar com esse
+    //    cliente (janela curta). Se não achar de primeira, espera um instante e confere de novo:
+    //    o echo pode chegar antes do registro do envio terminar de ser gravado.
+    const midDoEcho: string | undefined = mensagemOriginal?.mid;
+    const botFaloucomEsseCliente = async (): Promise<boolean> => {
+      if (midDoEcho) {
+        const { data: porMid, error } = await admin
+          .from("chatbot_direct_mids_enviados")
+          .select("mid")
+          .eq("mid", midDoEcho)
+          .maybeSingle();
+        if (error) throw error;
+        if (porMid) return true;
+      }
+      const { data: recente, error: erroRecente } = await admin
         .from("chatbot_direct_mids_enviados")
         .select("mid")
-        .eq("mid", midDoEcho)
+        .eq("cliente_id", idDoCliente)
+        .gte("enviado_em", new Date(Date.now() - JANELA_ECO_DO_BOT_MS).toISOString())
+        .limit(1)
         .maybeSingle();
-      return Boolean(data);
+      if (erroRecente) throw erroRecente;
+      return Boolean(recente);
     };
-    if (await foiEnviadoPeloBot()) return;
+    if (await botFaloucomEsseCliente()) return;
     await new Promise((resolve) => setTimeout(resolve, 1500));
-    if (await foiEnviadoPeloBot()) return;
-  }
+    if (await botFaloucomEsseCliente()) return;
 
-  // Num echo a direção inverte: quem manda é a página (sender), quem recebe é o cliente
-  // (recipient) — o oposto de uma mensagem normal recebida.
-  const idDaPagina: string | undefined = evento?.sender?.id;
-  const idDoCliente: string | undefined = evento?.recipient?.id;
-  if (!idDaPagina || !idDoCliente) return;
+    const { data: conta, error: erroConta } = await admin
+      .from("chatbot_accounts")
+      .select("id")
+      .eq("instagram_user_id", idDaPagina)
+      .eq("active", true)
+      .maybeSingle();
+    if (erroConta) throw erroConta;
+    if (!conta) return;
 
-  const { data: conta } = await admin
-    .from("chatbot_accounts")
-    .select("id")
-    .eq("instagram_user_id", idDaPagina)
-    .eq("active", true)
-    .maybeSingle();
+    // 3) O texto do echo bate com uma resposta que o bot acabou de mandar pra esse cliente.
+    //    (ilike e não igualdade: a resposta pode sair em partes, cada echo traz só uma parte.)
+    const textoDoEcho: string | undefined = mensagemOriginal?.text;
+    if (textoDoEcho) {
+      const doisMinutosAtras = new Date(Date.now() - 2 * 60 * 1000).toISOString();
+      const { data: respostaNossa, error: erroTexto } = await admin
+        .from("chatbot_atendimentos")
+        .select("id")
+        .eq("account_id", conta.id)
+        .eq("instagram_scoped_id", idDoCliente)
+        .ilike("resposta_enviada", `%${textoDoEcho.replace(/[\\%_]/g, (c) => `\\${c}`)}%`)
+        .gte("criado_em", doisMinutosAtras)
+        .limit(1)
+        .maybeSingle();
+      if (erroTexto) throw erroTexto;
+      if (respostaNossa) return;
+    }
 
-  if (!conta) return;
-
-  // Rede de segurança: em produção o echo do próprio bot chegou SEM `app_id` (e o bot se pausou
-  // sozinho logo após responder). Então, se o texto do echo bate com uma resposta que o bot acabou
-  // de mandar pra esse cliente, é eco nosso — não pausa.
-  const textoDoEcho: string | undefined = mensagemOriginal?.text;
-  if (textoDoEcho) {
-    const doisMinutosAtras = new Date(Date.now() - 2 * 60 * 1000).toISOString();
-    const { data: respostaNossa } = await admin
-      .from("chatbot_atendimentos")
+    // 4) Reserva em andamento com esse cliente: nunca pausa no meio do fluxo.
+    const { data: reservaEmAndamento, error: erroReserva } = await admin
+      .from("chatbot_conversations")
       .select("id")
       .eq("account_id", conta.id)
       .eq("instagram_scoped_id", idDoCliente)
-      // ilike (e não igualdade): quando a resposta sai em partes (ver enviarRespostaEmPartes), cada
-      // eco traz só uma parte do texto guardado em resposta_enviada.
-      .ilike("resposta_enviada", `%${textoDoEcho.replace(/[\\%_]/g, (c) => `\\${c}`)}%`)
-      .gte("criado_em", doisMinutosAtras)
+      .in("fluxo_atual", ["reserva", "alterar_reserva"])
+      .gte("atualizado_em", new Date(Date.now() - TIMEOUT_RESERVA_EM_ANDAMENTO_MS).toISOString())
       .limit(1)
       .maybeSingle();
-    if (respostaNossa) return;
-  }
+    if (erroReserva) throw erroReserva;
+    if (reservaEmAndamento) return;
 
-  await admin.from("chatbot_direct_pausas").upsert(
-    {
-      account_id: conta.id,
-      cliente_instagram_scoped_id: idDoCliente,
-      pausado_em: new Date().toISOString(),
-    },
-    { onConflict: "account_id,cliente_instagram_scoped_id" }
-  );
+    const { error: erroPausa } = await admin.from("chatbot_direct_pausas").upsert(
+      {
+        account_id: conta.id,
+        cliente_instagram_scoped_id: idDoCliente,
+        pausado_em: new Date().toISOString(),
+      },
+      { onConflict: "account_id,cliente_instagram_scoped_id" }
+    );
+    if (erroPausa) throw erroPausa;
+
+    console.log(
+      `Bot pausado 24h por resposta manual (conta ${conta.id}, cliente ${idDoCliente}, mid ${midDoEcho ?? "?"})`
+    );
+  } catch (erro) {
+    // Qualquer falha aqui = NÃO pausa. Melhor o bot responder junto com um humano do que travar.
+    console.error("Erro ao avaliar echo do Direct — não pausando por segurança:", erro);
+  }
 }
 
 async function processarEventoDeMensagem(admin: ReturnType<typeof criarClienteAdmin>, evento: any) {
