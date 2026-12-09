@@ -175,7 +175,7 @@ export async function responderComGemini(
   const { data: config, error: erroAoBuscarConfig } = await admin
     .from("chatbot_account_settings")
     .select(
-      "tom_de_voz, guardrails, base_conhecimento, palavra_chave_reserva, reserva_habilitada, busca_automatica_habilitada"
+      "tom_de_voz, guardrails, base_conhecimento, palavra_chave_reserva, reserva_habilitada, busca_automatica_habilitada, cardapio_receitas_habilitado, cardapio_receitas_texto"
     )
     .eq("account_id", conta.id)
     .maybeSingle();
@@ -213,6 +213,16 @@ export async function responderComGemini(
     conteudoDaBuscaAutomatica = conteudo?.conteudo ?? null;
   }
 
+  // Cardápio e receitas (ingredientes) — pedido do Victor (09/12/2026, Dona Baunilha): instrução
+  // FIXA, não editável pela conta (por isso não é um campo de texto como guardrails) — só
+  // ingredientes, nunca modo de preparo/receita completa, sempre de um jeito que desperte vontade
+  // de experimentar. Só entra no prompt quando a conta ligou a chavinha E preencheu o texto —
+  // sem isso, não muda nada do prompt de antes dessa funcionalidade existir.
+  const instrucaoSobreCardapioEReceitas =
+    config.cardapio_receitas_habilitado && config.cardapio_receitas_texto?.trim()
+      ? `Ingredientes de produtos do cardápio (use SOMENTE quando o cliente perguntar o que tem em algum produto específico):\n${config.cardapio_receitas_texto.trim()}\n\nAo responder sobre esses produtos: diga APENAS os ingredientes que compõem o produto, de um jeito que desperte vontade de experimentar — NUNCA explique modo de preparo, receita completa ou passo a passo de como é feito, mesmo que o cliente peça isso explicitamente. Se pedirem a receita/modo de preparo, recuse gentilmente dizendo que isso não pode ser compartilhado, mas ofereça listar os ingredientes.`
+      : null;
+
   const promptBaseDoSistema = [
     config.tom_de_voz ? `Tom de voz a seguir:\n${config.tom_de_voz}` : null,
     config.guardrails ? `Regras que você DEVE seguir sempre:\n${config.guardrails}` : null,
@@ -220,6 +230,7 @@ export async function responderComGemini(
     conteudoDaBuscaAutomatica
       ? `Informações atualizadas do site oficial (sincronizadas automaticamente uma vez por dia, pode haver pequeno atraso em relação ao site):\n${conteudoDaBuscaAutomatica}`
       : null,
+    instrucaoSobreCardapioEReceitas,
   ]
     .filter(Boolean)
     .join("\n\n");

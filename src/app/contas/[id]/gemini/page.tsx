@@ -3,10 +3,14 @@ import { Interruptor } from "@/app/contas/Interruptor";
 import {
   CLASSE_CAMPO_TEXTAREA,
   CLASSE_RÓTULO,
+  CLASSE_AJUDA,
+  CLASSE_CHECKBOX,
   CLASSE_BOTAO_SALVAR,
   CLASSE_AVISO_SALVO,
   CLASSE_AVISO_ERRO,
   CLASSE_ESTADO_DESLIGADO,
+  CLASSE_SECAO,
+  CLASSE_TITULO_SECAO,
 } from "../estilosDeCampo";
 
 export const dynamic = "force-dynamic";
@@ -22,7 +26,9 @@ export default async function GeminiConfigPage({
 
   const { data: config } = await admin
     .from("chatbot_account_settings")
-    .select("tom_de_voz, guardrails, base_conhecimento, chatbot_direct_habilitado")
+    .select(
+      "tom_de_voz, guardrails, base_conhecimento, chatbot_direct_habilitado, cardapio_receitas_habilitado, cardapio_receitas_texto"
+    )
     .eq("account_id", params.id)
     .maybeSingle();
 
@@ -102,6 +108,32 @@ export default async function GeminiConfigPage({
             defaultValue={config?.base_conhecimento ?? ""}
             placeholder="Cola aqui tudo que o Gemini precisa saber pra responder bem"
             className={CLASSE_CAMPO_TEXTAREA}
+          />
+        </div>
+
+        <div className={CLASSE_SECAO}>
+          <label className="flex items-center gap-2 text-sm text-neutral-200">
+            <input
+              type="checkbox"
+              name="cardapio_receitas_habilitado"
+              defaultChecked={config?.cardapio_receitas_habilitado ?? false}
+              className={CLASSE_CHECKBOX}
+            />
+            Cardápio e receitas
+          </label>
+          <p className={CLASSE_AJUDA}>
+            Cole abaixo os ingredientes de cada produto (ex: o que vai na torta de limão). O Gemini
+            só usa isso pra responder qual pergunta exata sobre ingredientes — nunca explica modo
+            de preparo, receita completa ou passo a passo, mesmo que o cliente peça, e sempre
+            descreve os ingredientes de um jeito que desperte vontade de experimentar. Esse
+            comportamento é fixo, não dá pra mudar por aqui.
+          </p>
+          <textarea
+            name="cardapio_receitas_texto"
+            rows={10}
+            defaultValue={config?.cardapio_receitas_texto ?? ""}
+            placeholder={"Ex:\nTorta de limão: massa amanteigada, creme de limão, leite condensado, merengue italiano.\nBrigadeiro gourmet: chocolate belga, leite condensado, manteiga, granulado nobre."}
+            className={`${CLASSE_CAMPO_TEXTAREA} mt-3`}
           />
         </div>
 

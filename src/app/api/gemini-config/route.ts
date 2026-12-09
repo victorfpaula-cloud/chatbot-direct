@@ -7,6 +7,8 @@ export async function POST(request: NextRequest) {
   const tomDeVoz = formData.get("tom_de_voz")?.toString() ?? "";
   const guardrails = formData.get("guardrails")?.toString() ?? "";
   const baseConhecimento = formData.get("base_conhecimento")?.toString() ?? "";
+  const cardapioReceitasHabilitado = formData.get("cardapio_receitas_habilitado") === "on";
+  const cardapioReceitasTexto = formData.get("cardapio_receitas_texto")?.toString() ?? "";
 
   if (!accountId) {
     return NextResponse.redirect(new URL(`/contas`, request.url));
@@ -19,6 +21,8 @@ export async function POST(request: NextRequest) {
       tom_de_voz: tomDeVoz,
       guardrails,
       base_conhecimento: baseConhecimento,
+      cardapio_receitas_habilitado: cardapioReceitasHabilitado,
+      cardapio_receitas_texto: cardapioReceitasTexto || null,
       updated_at: new Date().toISOString(),
     },
     { onConflict: "account_id" }
