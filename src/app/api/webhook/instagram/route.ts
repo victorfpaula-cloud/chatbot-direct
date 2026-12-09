@@ -76,6 +76,25 @@ async function processarEcoDeMensagem(admin: ReturnType<typeof criarClienteAdmin
     return;
   }
 
+  // Echo de uma mensagem que o PRÓPRIO bot mandou (mid guardado em enviarMensagemDirect /
+  // enviarMensagemComBotoes): ignora. É o que impedia a reserva de andar — o echo do bot chega sem
+  // app_id, e o bot se pausava sozinho depois de cada pergunta do fluxo. Se não achar de primeira,
+  // espera um instante e confere de novo: o echo pode chegar antes do mid terminar de ser gravado.
+  const midDoEcho: string | undefined = mensagemOriginal?.mid;
+  if (midDoEcho) {
+    const foiEnviadoPeloBot = async () => {
+      const { data } = await admin
+        .from("chatbot_direct_mids_enviados")
+        .select("mid")
+        .eq("mid", midDoEcho)
+        .maybeSingle();
+      return Boolean(data);
+    };
+    if (await foiEnviadoPeloBot()) return;
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    if (await foiEnviadoPeloBot()) return;
+  }
+
   // Num echo a direção inverte: quem manda é a página (sender), quem recebe é o cliente
   // (recipient) — o oposto de uma mensagem normal recebida.
   const idDaPagina: string | undefined = evento?.sender?.id;

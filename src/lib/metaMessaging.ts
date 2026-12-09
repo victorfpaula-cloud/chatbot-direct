@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { criarClienteAdmin } from "@/lib/supabase/admin";
 
 const GRAPH_API_VERSION = "v21.0";
 
@@ -57,6 +58,28 @@ export async function enviarMensagemDirect(
       `Falha ao enviar mensagem pro Direct (status ${resposta.status}): ${corpoErro}`
     );
   }
+
+  await registrarMidEnviado(resposta);
+}
+
+/**
+ * Guarda o `message_id` (mid) de cada mensagem que o PRÓPRIO bot mandou. O echo dessa mensagem
+ * volta pelo webhook (is_echo) e, sem isso, era impossível separar "o bot respondeu" de "um humano
+ * respondeu pelo app": o echo do bot chega sem `app_id`, então o bot se pausava sozinho 24h depois
+ * de cada resposta (e a reserva travava no meio). O webhook ignora o echo cujo mid está aqui.
+ * Nunca derruba o envio: se falhar, só perde a proteção dessa mensagem.
+ */
+async function registrarMidEnviado(resposta: Response): Promise<void> {
+  try {
+    const dados = await resposta.json();
+    const mid = dados?.message_id;
+    if (typeof mid !== "string" || !mid) return;
+
+    const admin = criarClienteAdmin();
+    await admin.from("chatbot_direct_mids_enviados").upsert({ mid }, { onConflict: "mid" });
+  } catch (erro) {
+    console.error("Falha ao registrar mid da mensagem enviada pelo bot:", erro);
+  }
 }
 
 /**
@@ -112,6 +135,8 @@ export async function enviarMensagemComBotoes(
       `Falha ao enviar mensagem com botões pro Direct (status ${resposta.status}): ${corpoErro}`
     );
   }
+
+  await registrarMidEnviado(resposta);
 }
 
 async function tentarBuscarPerfilDoCliente(
