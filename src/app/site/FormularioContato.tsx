@@ -68,7 +68,7 @@ export function FormularioContato() {
 
       {estado.tipo === "erro" && <p className={styles.formularioErro}>{estado.mensagem}</p>}
 
-      <button type="submit" className={styles.ctaPrimario} disabled={estado.tipo === "enviando"}>
+      <button type="submit" className={styles.botao} disabled={estado.tipo === "enviando"}>
         {estado.tipo === "enviando" ? "Enviando…" : "Quero colocar meu restaurante no AutoMesa"}
       </button>
     </form>
