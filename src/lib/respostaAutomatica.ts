@@ -77,6 +77,7 @@ export async function decidirEResponder(
     // pessoa está respondendo as perguntas do fluxo, o bot continua, e a pausa (que nesse caso só
     // pode ser falso positivo) é descartada; (2) qualquer erro ao consultar a pausa significa
     // "sem pausa" — o bot responde, nunca fica mudo por falha nossa.
+    let pausaAtiva = false;
     try {
       const { data: pausa, error: erroPausa } = await admin
         .from("chatbot_direct_pausas")
@@ -105,15 +106,38 @@ export async function decidirEResponder(
             .eq("account_id", conta.id)
             .eq("cliente_instagram_scoped_id", idDoCliente);
         } else {
-          return {
-            tipoResposta: "sem_resposta",
-            respostaResumo: "Bot pausado — intervenção humana recente nessa conversa (resposta manual pelo Instagram).",
-            erroOcorrido: null,
-          };
+          pausaAtiva = true;
         }
       }
     } catch (erroNaChecagemDePausa) {
       console.error("Falha ao checar pausa do bot — seguindo sem pausa:", erroNaChecagemDePausa);
+      pausaAtiva = false;
+    }
+
+    // (3) RESERVA SEMPRE PASSA POR CIMA DA PAUSA. A pausa só serve pra calar o Gemini/palavra-chave
+    // quando um humano está conversando — mas se a pessoa digitou a palavra de reserva (ou tocou o
+    // botão de reserva), ela quer reservar, e o fluxo de reserva responde mesmo com pausa ativa. Se
+    // o fluxo tratou a mensagem, a pausa é descartada (a pessoa voltou a falar com o bot). Qualquer
+    // outra mensagem de quem está pausado continua sem resposta.
+    if (pausaAtiva) {
+      const tratadoPelaReservaComPausa = await processarMensagemDeReserva(admin, conta, idDoCliente, mensagem);
+      if (tratadoPelaReservaComPausa) {
+        await admin
+          .from("chatbot_direct_pausas")
+          .delete()
+          .eq("account_id", conta.id)
+          .eq("cliente_instagram_scoped_id", idDoCliente);
+        return {
+          tipoResposta: "reserva",
+          respostaResumo: "Tratado pelo fluxo de reserva (a pausa do bot foi ignorada porque a pessoa pediu reserva).",
+          erroOcorrido: null,
+        };
+      }
+      return {
+        tipoResposta: "sem_resposta",
+        respostaResumo: "Bot pausado — intervenção humana recente nessa conversa (resposta manual pelo Instagram).",
+        erroOcorrido: null,
+      };
     }
 
     const tratadoPeloFluxoDeReserva = await processarMensagemDeReserva(admin, conta, idDoCliente, mensagem);
