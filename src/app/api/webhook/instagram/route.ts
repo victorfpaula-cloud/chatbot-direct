@@ -91,6 +91,24 @@ async function processarEcoDeMensagem(admin: ReturnType<typeof criarClienteAdmin
 
   if (!conta) return;
 
+  // Rede de segurança: em produção o echo do próprio bot chegou SEM `app_id` (e o bot se pausou
+  // sozinho logo após responder). Então, se o texto do echo bate com uma resposta que o bot acabou
+  // de mandar pra esse cliente, é eco nosso — não pausa.
+  const textoDoEcho: string | undefined = mensagemOriginal?.text;
+  if (textoDoEcho) {
+    const doisMinutosAtras = new Date(Date.now() - 2 * 60 * 1000).toISOString();
+    const { data: respostaNossa } = await admin
+      .from("chatbot_atendimentos")
+      .select("id")
+      .eq("account_id", conta.id)
+      .eq("instagram_scoped_id", idDoCliente)
+      .eq("resposta_enviada", textoDoEcho)
+      .gte("criado_em", doisMinutosAtras)
+      .limit(1)
+      .maybeSingle();
+    if (respostaNossa) return;
+  }
+
   await admin.from("chatbot_direct_pausas").upsert(
     {
       account_id: conta.id,
