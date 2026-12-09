@@ -3,7 +3,6 @@
 import { useEffect, useState } from "react";
 import { FormularioDeEdicaoDeReserva } from "./FormularioDeEdicaoDeReserva";
 import { BotaoExcluirReserva } from "./BotaoExcluirReserva";
-import { BotaoConfirmarPresenca } from "./BotaoConfirmarPresenca";
 
 // Tudo neste arquivo é usado tanto pela tela "Hoje" (Server Component, com dados já carregados)
 // quanto pela tela Antigas/Futuras (o dia é um Client Component que busca os dados sob demanda,
@@ -292,9 +291,8 @@ export function CartaoDeReserva({
         </div>
       </div>
 
-      {/* Editar/Excluir à esquerda (só ícone, discretos), "Reservado em" centralizado em duas
-          linhas no meio, e Confirmar/Chegou à direita — alinhado bem embaixo do bloco de pessoas
-          ali em cima, mesmo vidro índigo dele. */}
+      {/* Editar/Excluir à esquerda (só ícone, discretos) e "Reservado em" em duas linhas à direita.
+          O botão Confirmar/Chegou foi removido da tela (pedido do Victor: poluía o cartão). */}
       <div
         className={
           confirmado
@@ -326,14 +324,6 @@ export function CartaoDeReserva({
             {formatarDataCurta(reserva.confirmado_em)} às {formatarHora(reserva.confirmado_em)}
           </span>
         </div>
-
-        <BotaoConfirmarPresenca
-          action={`/api/reservas/${reserva.id}/confirmar-presenca`}
-          redirectTo={hrefAtualizar}
-          nomeCliente={reserva.cliente_nome ?? "esse cliente"}
-          presencaConfirmada={confirmado}
-          aoAlternar={setConfirmado}
-        />
       </div>
     </div>
   );
