@@ -288,7 +288,7 @@ export async function responderComGemini(
   // Só usar quando o link fizer sentido de verdade naquele momento; o envio quebra a resposta nessa
   // linha "---" e manda a parte do link sozinha (ver enviarRespostaEmPartes).
   const instrucaoSobreLinks =
-    "Quando for útil mandar um link (ex: página de unidades, endereço ou pedidos) naquele momento da conversa — não em toda resposta, só quando fizer sentido de verdade —, escreva a explicação normalmente, depois uma linha contendo somente --- e, na linha seguinte, somente o link, sem nenhuma outra palavra. Nunca use --- para outra coisa.";
+    "Quando for útil mandar um link (ex: página de unidades, endereço ou pedidos) naquele momento da conversa — não em toda resposta, só quando fizer sentido de verdade —, faça assim: escreva a explicação normalmente e termine essa primeira parte com uma frase que anuncia o link (ex: \"vou te mandar o link aqui embaixo\"). Depois, uma linha contendo somente ---. Na linha seguinte, o link sozinho numa linha. Se fizer sentido, pode escrever uma frase curta de fechamento, do jeito que você escreveria normalmente, em linha própria abaixo do link (nunca na mesma linha). Nunca use --- para outra coisa.";
 
   const promptDoSistema = [
     promptBaseDoSistema,
