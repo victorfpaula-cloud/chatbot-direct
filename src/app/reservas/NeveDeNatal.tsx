@@ -1,16 +1,15 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { dataDeHojeEmSaoPaulo, ehEpocaDeNatal } from "@/lib/natal";
+import { ehEpocaDeNatal } from "@/lib/natal";
 
-const CHAVE_DO_DIA = "neve-natal-dia";
 const DURACAO_MS = 5200; // tempo total da neve na tela
 const FADE_MS = 1100; // parte final, em que os flocos vão sumindo
 
 /**
  * Neve de Natal ao abrir a tela do funcionário (pedido do Victor, dezembro/2026): uns 5 segundos de
- * flocos pequenos caindo, UMA vez por dia por aparelho, e some. Só de 1º a 24 de dezembro (ver
- * src/lib/natal.ts). Não captura toque (pointer-events: none), respeita "reduzir movimento" do
+ * flocos pequenos caindo e some. Cai TODA vez que a tela carrega (abrir o app, recarregar) — o
+ * Victor pediu assim, sem limite por dia. Só de 1º a 24 de dezembro (ver src/lib/natal.ts). Não captura toque (pointer-events: none), respeita "reduzir movimento" do
  * aparelho e, quando o app abre com a splash em vídeo, espera ela terminar pra neve não cair
  * escondida atrás dela.
  */
@@ -20,13 +19,6 @@ export function NeveDeNatal() {
   useEffect(() => {
     if (!ehEpocaDeNatal()) return;
     if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
-
-    const hoje = dataDeHojeEmSaoPaulo();
-    try {
-      if (window.localStorage.getItem(CHAVE_DO_DIA) === hoje) return;
-    } catch {
-      // Sem localStorage (aba anônima/bloqueado): segue e mostra — melhor que nunca mostrar.
-    }
 
     let animacao = 0;
     let esperaSplash: ReturnType<typeof setInterval> | undefined;
@@ -38,12 +30,6 @@ export function NeveDeNatal() {
       if (!canvas || cancelado) return;
       const ctx = canvas.getContext("2d");
       if (!ctx) return;
-
-      try {
-        window.localStorage.setItem(CHAVE_DO_DIA, hoje);
-      } catch {
-        // idem acima
-      }
 
       const largura = window.innerWidth;
       const altura = window.innerHeight;
