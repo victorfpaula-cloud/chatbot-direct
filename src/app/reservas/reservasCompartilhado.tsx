@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { FormularioDeEdicaoDeReserva } from "./FormularioDeEdicaoDeReserva";
 import { BotaoExcluirReserva } from "./BotaoExcluirReserva";
+import { GorroDeNatal } from "./GorroDeNatal";
 
 // Tudo neste arquivo é usado tanto pela tela "Hoje" (Server Component, com dados já carregados)
 // quanto pela tela Antigas/Futuras (o dia é um Client Component que busca os dados sob demanda,
@@ -186,36 +187,40 @@ export function CartaoDeReserva({
           pessoas, alinhados no centro — @usuário e WhatsApp uma embaixo da outra, em vez de
           WhatsApp lá embaixo brigando com as ações. */}
       <div className="flex items-center gap-3">
-        {reserva.fotoDePerfilUrl ? (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img
-            src={reserva.fotoDePerfilUrl}
-            alt=""
-            className="h-12 w-12 shrink-0 self-start rounded-full object-cover"
-          />
-        ) : (
-          <div
-            className={
-              confirmado
-                ? "flex h-12 w-12 shrink-0 items-center justify-center self-start rounded-full border border-white/5 bg-white/[0.03] text-white/30"
-                : "flex h-12 w-12 shrink-0 items-center justify-center self-start rounded-full border border-indigo-400/25 bg-indigo-500/30 text-indigo-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.2)]"
-            }
-          >
-            <svg
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth={2}
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              className="h-6 w-6"
-              aria-hidden="true"
+        {/* Wrapper do tamanho do avatar: é onde o gorrinho de Natal se pendura (só em dezembro). */}
+        <div className="relative h-12 w-12 shrink-0 self-start">
+          {reserva.fotoDePerfilUrl ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={reserva.fotoDePerfilUrl}
+              alt=""
+              className="h-full w-full rounded-full object-cover"
+            />
+          ) : (
+            <div
+              className={
+                confirmado
+                  ? "flex h-full w-full items-center justify-center rounded-full border border-white/5 bg-white/[0.03] text-white/30"
+                  : "flex h-full w-full items-center justify-center rounded-full border border-indigo-400/25 bg-indigo-500/30 text-indigo-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.2)]"
+              }
             >
-              <circle cx="12" cy="8" r="4" />
-              <path d="M4 20.5c0-4.14 3.58-7.5 8-7.5s8 3.36 8 7.5" />
-            </svg>
-          </div>
-        )}
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth={2}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className="h-6 w-6"
+                aria-hidden="true"
+              >
+                <circle cx="12" cy="8" r="4" />
+                <path d="M4 20.5c0-4.14 3.58-7.5 8-7.5s8 3.36 8 7.5" />
+              </svg>
+            </div>
+          )}
+          <GorroDeNatal apagado={confirmado} />
+        </div>
 
         <div className="min-w-0 flex-1">
           {reserva.contaNome && (

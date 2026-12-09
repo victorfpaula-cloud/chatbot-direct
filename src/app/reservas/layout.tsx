@@ -5,6 +5,7 @@ import { SplashReservas } from "./SplashReservas";
 import { IndicadorDeCarregamento } from "./IndicadorDeCarregamento";
 import { BannerInstalarApp } from "./BannerInstalarApp";
 import { DefinicoesDoVidroLiquido } from "./VidroLiquido";
+import { NeveDeNatal } from "./NeveDeNatal";
 import { NOME_DO_COOKIE_DE_PAUSA_FLASH } from "@/lib/funcionarios-cookie";
 
 // Só a área de reservas (o "painel de funcionário") ganha essa fonte por enquanto — o painel
@@ -143,6 +144,7 @@ export default function ReservasLayout({ children }: { children: React.ReactNode
           />
         </div>
 
+        <NeveDeNatal />
         <div className="relative z-10">{children}</div>
         <DefinicoesDoVidroLiquido />
       </div>
