@@ -102,7 +102,9 @@ async function processarEcoDeMensagem(admin: ReturnType<typeof criarClienteAdmin
       .select("id")
       .eq("account_id", conta.id)
       .eq("instagram_scoped_id", idDoCliente)
-      .eq("resposta_enviada", textoDoEcho)
+      // ilike (e não igualdade): quando a resposta sai em partes (ver enviarRespostaEmPartes), cada
+      // eco traz só uma parte do texto guardado em resposta_enviada.
+      .ilike("resposta_enviada", `%${textoDoEcho.replace(/[\\%_]/g, (c) => `\\${c}`)}%`)
       .gte("criado_em", doisMinutosAtras)
       .limit(1)
       .maybeSingle();

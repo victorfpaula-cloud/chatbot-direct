@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { criarClienteAdmin } from "@/lib/supabase/admin";
 import { assinaturaValida } from "@/lib/metaMessaging";
 import { enviarMensagemWhatsApp } from "@/lib/whatsappMessaging";
-import { responderComGemini } from "@/lib/respostaAutomatica";
+import { enviarRespostaEmPartes, responderComGemini } from "@/lib/respostaAutomatica";
 import { mensagemBateComPalavraChaveDeReserva } from "@/lib/reservas";
 
 // Mesmo domínio custom de src/middleware.ts (DOMINIOS_DA_RESERVA_EXTERNA) e de
@@ -215,5 +215,8 @@ async function processarMensagem(
   const resposta = await responderComGemini(admin, conta, waIdDoCliente, texto);
   if (!resposta) return;
 
-  await enviarMensagemWhatsApp(phoneNumberId, accessToken, waIdDoCliente, resposta);
+  await enviarRespostaEmPartes(
+    (parte) => enviarMensagemWhatsApp(phoneNumberId, accessToken, waIdDoCliente, parte),
+    resposta
+  );
 }

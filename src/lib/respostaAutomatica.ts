@@ -20,6 +20,32 @@ type Mensagem = { text?: string; quick_reply?: { payload: string } };
 const PAUSA_POR_INTERVENCAO_HUMANA_MS = 24 * 60 * 60 * 1000;
 
 /**
+ * Quebra a resposta do Gemini nas partes separadas pela linha "---" (ver instrucaoSobreLinks).
+ * Sem a linha, devolve a resposta inteira como uma parte só — comportamento de antes.
+ */
+export function dividirRespostaEmMensagens(texto: string): string[] {
+  return texto
+    .split(/\n[ \t]*---[ \t]*\n/)
+    .map((parte) => parte.trim())
+    .filter((parte) => parte.length > 0);
+}
+
+/**
+ * Envia cada parte como uma mensagem separada, com uma pausa curta entre elas pra conversa ficar
+ * natural (e pra a Meta entregar na ordem).
+ */
+export async function enviarRespostaEmPartes(
+  enviarParte: (parte: string) => Promise<unknown>,
+  texto: string
+): Promise<void> {
+  const partes = dividirRespostaEmMensagens(texto);
+  for (let i = 0; i < partes.length; i++) {
+    if (i > 0) await new Promise((resolve) => setTimeout(resolve, 1200));
+    await enviarParte(partes[i]);
+  }
+}
+
+/**
  * Decide como responder a UMA mensagem recebida (reserva → palavra-chave → Gemini, nessa ordem —
  * ver comentário em processarMensagemDeReserva sobre por que a reserva vem antes) e já dispara o
  * envio de cada uma através de `enviarMensagemDirect`/`enviarMensagemComBotoes`. Compartilhada
@@ -257,7 +283,19 @@ export async function responderComGemini(
   const instrucaoSobreContinuidade =
     "Você está vendo o histórico recente dessa conversa (mensagens antigas primeiro, a de agora por último). Continue a conversa de forma natural e fluida, como quem já está conversando com a pessoa — NÃO repita saudação, nome do negócio, nem frases de fechamento (tipo \"qualquer dúvida estou à disposição\") se você já disse isso nas mensagens recentes. Varie o jeito de fechar a mensagem; às vezes nem precisa de fechamento nenhum, uma resposta direta já basta.";
 
-  const promptDoSistema = [promptBaseDoSistema, instrucaoSobreReserva, instrucaoSobreContinuidade]
+  // Link em mensagem separada — pedido do Victor: colado no meio do texto, o link deixou de ficar
+  // clicável (o Instagram não transforma em link quando vem colado no fim de um parágrafo longo).
+  // Só usar quando o link fizer sentido de verdade naquele momento; o envio quebra a resposta nessa
+  // linha "---" e manda a parte do link sozinha (ver enviarRespostaEmPartes).
+  const instrucaoSobreLinks =
+    "Quando for útil mandar um link (ex: página de unidades, endereço ou pedidos) naquele momento da conversa — não em toda resposta, só quando fizer sentido de verdade —, escreva a explicação normalmente, depois uma linha contendo somente --- e, na linha seguinte, somente o link, sem nenhuma outra palavra. Nunca use --- para outra coisa.";
+
+  const promptDoSistema = [
+    promptBaseDoSistema,
+    instrucaoSobreReserva,
+    instrucaoSobreContinuidade,
+    instrucaoSobreLinks,
+  ]
     .filter(Boolean)
     .join("\n\n");
 
@@ -268,7 +306,10 @@ export async function responderComGemini(
     return null;
   }
 
-  await enviarMensagemDirect(conta.access_token, idDoCliente, respostaGerada);
+  await enviarRespostaEmPartes(
+    (parte) => enviarMensagemDirect(conta.access_token, idDoCliente, parte),
+    respostaGerada
+  );
 
   // Checagem extra, DEPOIS da resposta de verdade já ter sido enviada na linha acima — nunca
   // atrasa nem arrisca a resposta ao cliente. Aguarda aqui (em vez de disparar "solto") porque em
