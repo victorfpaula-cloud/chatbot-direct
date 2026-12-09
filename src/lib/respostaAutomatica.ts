@@ -213,14 +213,17 @@ export async function responderComGemini(
     conteudoDaBuscaAutomatica = conteudo?.conteudo ?? null;
   }
 
-  // Cardápio e receitas (ingredientes) — pedido do Victor (09/12/2026, Dona Baunilha): instrução
-  // FIXA, não editável pela conta (por isso não é um campo de texto como guardrails) — só
-  // ingredientes, nunca modo de preparo/receita completa, sempre de um jeito que desperte vontade
-  // de experimentar. Só entra no prompt quando a conta ligou a chavinha E preencheu o texto —
-  // sem isso, não muda nada do prompt de antes dessa funcionalidade existir.
+  // Cardápio e receitas (ingredientes) — pedido do Victor (09/12/2026, Dona Baunilha), AJUSTADO
+  // em 09/12/2026 depois de ele ver a primeira versão: pode descrever o produto por completo (as
+  // camadas/componentes, tipo "musseline de limão coberto com chantilly e raspas de limão") — a
+  // régua não é "só uma lista seca de ingredientes", é não revelar RECEITA (passo a passo de como
+  // fazer, proporção/quantidade de cada coisa, marca específica usada). Instrução FIXA, não
+  // editável pela conta (por isso não é um campo de texto como guardrails). Só entra no prompt
+  // quando a conta ligou a chavinha E preencheu o texto — sem isso, não muda nada do prompt de
+  // antes dessa funcionalidade existir.
   const instrucaoSobreCardapioEReceitas =
     config.cardapio_receitas_habilitado && config.cardapio_receitas_texto?.trim()
-      ? `Ingredientes de produtos do cardápio (use SOMENTE quando o cliente perguntar o que tem em algum produto específico):\n${config.cardapio_receitas_texto.trim()}\n\nAo responder sobre esses produtos: diga APENAS os ingredientes que compõem o produto, de um jeito que desperte vontade de experimentar — NUNCA explique modo de preparo, receita completa ou passo a passo de como é feito, mesmo que o cliente peça isso explicitamente. Se pedirem a receita/modo de preparo, recuse gentilmente dizendo que isso não pode ser compartilhado, mas ofereça listar os ingredientes.`
+      ? `Composição de produtos do cardápio (use SOMENTE quando o cliente perguntar o que tem em algum produto específico):\n${config.cardapio_receitas_texto.trim()}\n\nAo responder sobre esses produtos: pode descrever o produto por completo — do que é feito, as camadas/componentes (ex: "mousseline de limão coberto com chantilly e raspas de limão", "calda de frutas vermelhas com frutas frescas") — de um jeito que desperte vontade de experimentar. NUNCA revele a RECEITA: nada de modo de preparo/passo a passo de como é feito, nada de proporção ou quantidade de cada ingrediente, nada de marca específica usada (ex: marca da farinha) — mesmo que o cliente peça isso explicitamente. Se pedirem a receita/modo de preparo/quantidades, recuse gentilmente dizendo que isso não pode ser compartilhado, mas ofereça descrever o produto.`
       : null;
 
   const promptBaseDoSistema = [

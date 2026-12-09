@@ -122,11 +122,12 @@ export default async function GeminiConfigPage({
             Cardápio e receitas
           </label>
           <p className={CLASSE_AJUDA}>
-            Cole abaixo os ingredientes de cada produto (ex: o que vai na torta de limão). O Gemini
-            só usa isso pra responder qual pergunta exata sobre ingredientes — nunca explica modo
-            de preparo, receita completa ou passo a passo, mesmo que o cliente peça, e sempre
-            descreve os ingredientes de um jeito que desperte vontade de experimentar. Esse
-            comportamento é fixo, não dá pra mudar por aqui.
+            Cole abaixo a composição de cada produto (ex: o que vai na torta de limão). O Gemini
+            descreve o produto por completo — camadas, componentes, do que é feito (ex:
+            &quot;mousseline de limão coberto com chantilly e raspas de limão&quot;) — de um jeito
+            que desperte vontade de experimentar. O que ele nunca revela, mesmo se pedirem: modo de
+            preparo/passo a passo, proporção ou quantidade de cada ingrediente, e marca específica
+            usada. Esse comportamento é fixo, não dá pra mudar por aqui.
           </p>
           <textarea
             name="cardapio_receitas_texto"
