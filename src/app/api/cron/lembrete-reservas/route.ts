@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { criarClienteAdmin } from "@/lib/supabase/admin";
 import { processarLembretesDeReserva } from "@/lib/lembreteDeReserva";
+import { kapsoAtivo } from "@/lib/kapsoApi";
 
 export const dynamic = "force-dynamic";
 
@@ -33,5 +34,7 @@ export async function GET(request: NextRequest) {
 
   const admin = criarClienteAdmin();
   const resultados = await processarLembretesDeReserva(admin);
-  return NextResponse.json({ ok: true, contas: resultados });
+  // `kapso` deixa claro, para quem olha o histórico do cron, que lista vazia com o envio desligado
+  // não significa "não havia reservas" (ver kapsoAtivo em kapsoApi.ts).
+  return NextResponse.json({ ok: true, kapso: kapsoAtivo() ? "ligado" : "desligado", contas: resultados });
 }

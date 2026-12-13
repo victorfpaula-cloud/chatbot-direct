@@ -107,7 +107,8 @@ async function enviarLembretesDaConta(
  * em ou depois do horário configurado, nunca de novo no mesmo dia. */
 export async function processarLembretesDeReserva(admin: Admin): Promise<ResultadoDoLembrete[]> {
   // Kapso desligado (ver kapsoAtivo): não há nada a enviar e, principalmente, NÃO marca o
-  // lembrete do dia como enviado — assim, ao reativar, ele volta a sair normalmente.
+  // lembrete do dia como enviado. Atenção ao reativar: se for depois do horário do lembrete, ele
+  // sai no primeiro ciclo do cron, naquele mesmo dia (pode ser perto ou depois da hora da reserva).
   if (!kapsoAtivo()) return [];
 
   const agora = agoraEmSaoPaulo();

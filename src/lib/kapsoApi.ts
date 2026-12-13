@@ -11,9 +11,10 @@ const KAPSO_API_URL = "https://api.kapso.ai/meta/whatsapp/v24.0";
 
 /** Interruptor geral do envio por WhatsApp via Kapso. DESLIGADO por padrão: o dono não usa mais o
  * Kapso (pedido de dezembro/2026) e o envio vinha falhando com 404 desde setembro. Para voltar a
- * usar, basta definir KAPSO_ATIVO=1 na Vercel. O código e as chaves do Kapso ficam como estão. */
+ * usar, basta definir KAPSO_ATIVO=1 (ou true) na Vercel. O código e as chaves do Kapso ficam como estão. */
 export function kapsoAtivo(): boolean {
-  return process.env.KAPSO_ATIVO === "1";
+  const valor = (process.env.KAPSO_ATIVO ?? "").trim().toLowerCase();
+  return valor === "1" || valor === "true" || valor === "sim";
 }
 
 /** "11999998888" -> "5511999998888". Números digitados já com código do país (12-13 dígitos) ficam

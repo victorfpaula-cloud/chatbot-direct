@@ -49,12 +49,19 @@ describe("Kapso desligado (padrão)", () => {
     process.env = { ...ENV_ORIGINAL };
   });
 
-  it("kapsoAtivo é falso sem a variável e com qualquer valor diferente de 1", () => {
+  it("kapsoAtivo é falso sem a variável e com valores que não são 'ligado'", () => {
     expect(kapsoAtivo()).toBe(false);
-    process.env.KAPSO_ATIVO = "true";
-    expect(kapsoAtivo()).toBe(false);
-    process.env.KAPSO_ATIVO = "0";
-    expect(kapsoAtivo()).toBe(false);
+    for (const valor of ["0", "false", "nao", "", "  ", "ativo?"]) {
+      process.env.KAPSO_ATIVO = valor;
+      expect(kapsoAtivo()).toBe(false);
+    }
+  });
+
+  it("kapsoAtivo aceita 1, true e sim, ignorando espaços e maiúsculas (evita erro de digitação na Vercel)", () => {
+    for (const valor of ["1", " 1 ", "true", "TRUE", "Sim"]) {
+      process.env.KAPSO_ATIVO = valor;
+      expect(kapsoAtivo()).toBe(true);
+    }
   });
 
   it("enviarWhatsAppTemplate devolve false, não chama a rede e não registra erro", async () => {
@@ -104,5 +111,33 @@ describe("Kapso ligado (KAPSO_ATIVO=1) volta ao comportamento de antes", () => {
   it("alerta de lotação máxima envia um WhatsApp ao número cadastrado", async () => {
     await notificarLotacaoAtingida(adminComWhatsappCadastrado(), "conta", "jantar");
     expect(fetchSpy).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("rota do cron de lembretes com o Kapso desligado", () => {
+  beforeEach(() => {
+    process.env = { ...ENV_ORIGINAL, CRON_SECRET: "segredo-de-teste" };
+    delete process.env.KAPSO_ATIVO;
+  });
+  afterEach(() => {
+    process.env = { ...ENV_ORIGINAL };
+    vi.resetModules();
+  });
+
+  it("sem o segredo recusa (401) e com o segredo responde 200 informando que o Kapso está desligado", async () => {
+    vi.doMock("@/lib/supabase/admin", () => ({ criarClienteAdmin: adminQueQuebraSeForUsado }));
+    const { GET } = await import("@/app/api/cron/lembrete-reservas/route");
+    const { NextRequest } = await import("next/server");
+
+    const semSegredo = await GET(new NextRequest("https://exemplo.com/api/cron/lembrete-reservas"));
+    expect(semSegredo.status).toBe(401);
+
+    const comSegredo = await GET(
+      new NextRequest("https://exemplo.com/api/cron/lembrete-reservas", {
+        headers: { authorization: "Bearer segredo-de-teste" },
+      })
+    );
+    expect(comSegredo.status).toBe(200);
+    expect(await comSegredo.json()).toEqual({ ok: true, kapso: "desligado", contas: [] });
   });
 });

@@ -198,7 +198,7 @@ export default function PaginaSite() {
               <p className={styles.rotulo}>Aplicativo próprio</p>
               <h2>As reservas do dia, em tempo real, na mão da equipe.</h2>
               <p>Quem vem, a que horas, para quantas pessoas. Sem abrir o Instagram e sem depender de uma pessoa só saber onde estão as reservas.</p>
-              <p className={styles.vivo}><i aria-hidden="true"></i>Atualiza sozinho, conforme as reservas chegam</p>
+              <p className={styles.vivo}><i aria-hidden="true"></i>Aviso no celular da equipe a cada reserva nova</p>
             </div>
 
             <div className={styles.celular} role="img" aria-label="Exemplo da tela de reservas do dia no aplicativo da equipe, com três reservas do jantar e a lotação do período.">
