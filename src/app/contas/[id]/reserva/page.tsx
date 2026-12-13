@@ -248,7 +248,7 @@ export default async function ReservaConfigPage({
               />
             </div>
 
-            <div>
+            <div data-so-modo-periodo="">
               <label className={CLASSE_RÓTULO}>Jantar</label>
               <p className={CLASSE_AJUDA}>
                 Em branco usa o mesmo número do Almoço. Ignorado no modo &quot;Por horário livre&quot;.
@@ -309,7 +309,7 @@ export default async function ReservaConfigPage({
             <option value="horario">Por horário livre</option>
           </select>
 
-          <div className="mt-4 flex flex-col gap-2">
+          <div data-so-modo-periodo="" className="mt-4 flex flex-col gap-2">
             <label className="flex items-center gap-2 text-sm text-neutral-200">
               <input
                 type="checkbox"
@@ -336,7 +336,7 @@ export default async function ReservaConfigPage({
             </p>
           </div>
 
-          <div className="mt-5">
+          <div data-so-modo-periodo="" className="mt-5">
             <label className={CLASSE_RÓTULO}>Dias da semana fechados</label>
             <p className={CLASSE_AJUDA}>
               Só vale no modo &quot;Por período&quot; — marque os dias em que esse restaurante não

@@ -6,7 +6,7 @@ export const CLASSE_CAMPO =
   "mt-1.5 w-full min-w-0 max-w-full [&::-webkit-date-and-time-value]:text-left rounded-xl border border-white/10 bg-black/25 px-3.5 py-2.5 text-sm text-neutral-100 placeholder:text-neutral-600 focus:border-indigo-500/50 focus:outline-none focus:ring-1 focus:ring-indigo-500/30";
 export const CLASSE_CAMPO_TEXTAREA = `${CLASSE_CAMPO} resize-y`;
 export const CLASSE_RÓTULO = "text-xs font-medium text-neutral-400";
-export const CLASSE_AJUDA = "mt-1.5 text-xs leading-relaxed text-neutral-500";
+export const CLASSE_AJUDA = "mt-1.5 text-[11px] leading-snug text-neutral-500";
 export const CLASSE_CHECKBOX = "h-4 w-4 rounded border-white/20 bg-black/25 accent-indigo-500";
 export const CLASSE_BOTAO_SALVAR =
   "mt-2 self-start rounded-xl border border-indigo-500/30 bg-indigo-500/10 px-5 py-2.5 text-sm font-semibold text-indigo-200 transition hover:border-indigo-400/50 hover:bg-indigo-500/20";

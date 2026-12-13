@@ -4,13 +4,12 @@ import { useEffect, useState } from "react";
 
 // Mostra uma seção da tela de Reserva por vez. As outras seções continuam no DOM (só ganham a
 // classe "hidden"), dentro do MESMO <form> — então o "Salvar" continua enviando todos os campos.
-const ABAS = [
+const ABAS: { id: string; rotulo: string; tambem?: string[] }[] = [
   { id: "hoje", rotulo: "Hoje" },
   { id: "capacidade", rotulo: "Capacidade" },
   { id: "regras", rotulo: "Regras" },
   { id: "mensagens", rotulo: "Mensagens" },
-  { id: "avisos", rotulo: "Avisos" },
-  { id: "link", rotulo: "Link" },
+  { id: "avisos", rotulo: "Extras", tambem: ["link"] },
 ];
 
 export default function AbasDaReserva() {
@@ -18,7 +17,7 @@ export default function AbasDaReserva() {
 
   useEffect(() => {
     for (const a of ABAS) {
-      document.getElementById(a.id)?.classList.toggle("hidden", a.id !== aba);
+      for (const id of [a.id, ...(a.tambem ?? [])]) document.getElementById(id)?.classList.toggle("hidden", a.id !== aba);
     }
   }, [aba]);
 
@@ -29,6 +28,7 @@ export default function AbasDaReserva() {
     if (!select) return;
     const aplicar = () => {
       document.querySelectorAll("[data-so-modo-horario]").forEach((el) => el.classList.toggle("hidden", select.value !== "horario"));
+      document.querySelectorAll("[data-so-modo-periodo]").forEach((el) => el.classList.toggle("hidden", select.value === "horario"));
     };
     aplicar();
     select.addEventListener("change", aplicar);
@@ -36,7 +36,7 @@ export default function AbasDaReserva() {
   }, []);
 
   return (
-    <div role="tablist" aria-label="Seções da reserva" className="grid grid-cols-3 gap-1 rounded-xl border border-neutral-800 bg-neutral-900/40 p-1 sm:grid-cols-6">
+    <div role="tablist" aria-label="Seções da reserva" className="grid grid-cols-3 gap-1 rounded-xl border border-neutral-800 bg-neutral-900/40 p-1 sm:grid-cols-5">
       {ABAS.map((a) => (
         <button
           key={a.id}

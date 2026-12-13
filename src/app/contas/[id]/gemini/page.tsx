@@ -77,6 +77,19 @@ export default async function GeminiConfigPage({
         <input type="hidden" name="account_id" value={params.id} />
 
         <div>
+          <label className={CLASSE_RÓTULO}>
+            Base de conhecimento (sobre o negócio, cardápio, horários, endereço etc.)
+          </label>
+          <textarea
+            name="base_conhecimento"
+            rows={16}
+            defaultValue={config?.base_conhecimento ?? ""}
+            placeholder="Cola aqui tudo que o Gemini precisa saber pra responder bem"
+            className={CLASSE_CAMPO_TEXTAREA}
+          />
+        </div>
+
+        <div>
           <label className={CLASSE_RÓTULO}>Tom de voz</label>
           <textarea
             name="tom_de_voz"
@@ -94,19 +107,6 @@ export default async function GeminiConfigPage({
             rows={8}
             defaultValue={config?.guardrails ?? ""}
             placeholder="Ex: nunca falar de política, religião, concorrentes; nunca fazer reserva ou anotar pedido direto"
-            className={CLASSE_CAMPO_TEXTAREA}
-          />
-        </div>
-
-        <div>
-          <label className={CLASSE_RÓTULO}>
-            Base de conhecimento (sobre o negócio, cardápio, horários, endereço etc.)
-          </label>
-          <textarea
-            name="base_conhecimento"
-            rows={16}
-            defaultValue={config?.base_conhecimento ?? ""}
-            placeholder="Cola aqui tudo que o Gemini precisa saber pra responder bem"
             className={CLASSE_CAMPO_TEXTAREA}
           />
         </div>
