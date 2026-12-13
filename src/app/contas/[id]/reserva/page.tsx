@@ -130,6 +130,146 @@ export default async function ReservaConfigPage({
       <form action="/api/reserva-config" method="POST" className="mt-4 flex flex-col gap-4">
         <input type="hidden" name="account_id" value={params.id} />
 
+        <h3 className="mt-2 border-b border-neutral-800 pb-1 text-xs font-semibold uppercase tracking-wide text-neutral-400">Hoje e avisos rápidos</h3>
+
+        <div className={CLASSE_SECAO}>
+          <label className="flex items-center gap-2 text-sm text-neutral-200">
+            <input
+              type="checkbox"
+              name="reserva_pausa_ativa"
+              defaultChecked={config?.reserva_pausa_ativa ?? false}
+              className={CLASSE_CHECKBOX}
+            />
+            Pausar reservas temporariamente
+          </label>
+          <p className={CLASSE_AJUDA}>
+            Enquanto estiver marcado, quem mandar a palavra-chave de reserva recebe a mensagem
+            abaixo em vez de começar o fluxo. Importante: isso não desliga sozinho depois de um
+            tempo — fica pausado até você desmarcar essa caixinha aqui manualmente.
+          </p>
+
+          <div className="mt-3">
+            <label className={CLASSE_RÓTULO}>Até quando (opcional, só anotação)</label>
+            <p className={CLASSE_AJUDA}>
+              Isso aqui é só um lembrete visual pra você — o sistema não desmarca a pausa sozinho
+              nessa data, é preciso desmarcar a caixinha "Pausar reservas temporariamente" à mão.
+            </p>
+            <input
+              type="date"
+              name="reserva_pausa_data"
+              defaultValue={config?.reserva_pausa_data ?? ""}
+              className={CLASSE_CAMPO}
+            />
+          </div>
+
+          <div className="mt-3">
+            <label className={CLASSE_RÓTULO}>Mensagem durante a pausa</label>
+            <textarea
+              name="reserva_pausa_mensagem"
+              rows={3}
+              defaultValue={config?.reserva_pausa_mensagem ?? ""}
+              placeholder="No momento não estamos aceitando novas reservas por aqui. Assim que reabrirmos, avisamos por aqui."
+              className={CLASSE_CAMPO_TEXTAREA}
+            />
+          </div>
+        </div>
+
+        <div className={CLASSE_SECAO}>
+          <p className={CLASSE_TITULO_SECAO}>Bloquear datas específicas</p>
+          <p className={CLASSE_AJUDA}>
+            Diferente da pausa acima (que trava TUDO na hora), isso aqui bloqueia só os dias que
+            você escolher — o resto do fluxo continua funcionando normal, só que ninguém consegue
+            reservar pra esses dias específicos (nem clicando em "Hoje"/"Amanhã" quando bater
+            numa dessas datas, nem digitando a data na mão).
+          </p>
+          <div className="mt-3">
+            <DatasBloqueadasEditor
+              nome="reserva_datas_bloqueadas"
+              valorInicial={config?.reserva_datas_bloqueadas ?? ""}
+            />
+          </div>
+        </div>
+
+        <div>
+          <label className={CLASSE_RÓTULO}>
+            Horário limite pra reservar "Hoje" (depois disso, some a opção "Hoje" — "Amanhã" e
+            "Outro dia" continuam disponíveis)
+          </label>
+          <input
+            type="time"
+            name="reserva_cutoff_horario"
+            defaultValue={cutoffParaInput}
+            className={CLASSE_CAMPO}
+          />
+        </div>
+
+        <h3 className="mt-2 border-b border-neutral-800 pb-1 text-xs font-semibold uppercase tracking-wide text-neutral-400">Capacidade</h3>
+
+        <div>
+          <label className={CLASSE_RÓTULO}>
+            Limite normal de pessoas (só informativo)
+          </label>
+          <input
+            type="number"
+            min={0}
+            name="reserva_limite_normal"
+            defaultValue={config?.reserva_limite_normal ?? ""}
+            className={CLASSE_CAMPO}
+          />
+        </div>
+
+        <div className={CLASSE_SECAO}>
+          <p className={CLASSE_TITULO_SECAO}>Capacidade máxima de pessoas</p>
+          <p className={CLASSE_AJUDA}>
+            No modo &quot;Por período&quot;: um número pra cada período — é a SOMA de todas as
+            reservas já confirmadas pra aquele dia+período. No modo &quot;Por horário livre&quot;: só
+            o campo &quot;Almoço&quot; vale, como limite único pro DIA INTEIRO (soma todos os
+            horários juntos) — o campo &quot;Jantar&quot; é ignorado nesse modo. Assim que bater no
+            número, ninguém mais consegue reservar — nem uma reserva pequena que ainda caberia, se
+            pedir mais do que o que sobrou.
+          </p>
+
+          <div className="mt-3 grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div>
+              <label className={CLASSE_RÓTULO}>Almoço (ou limite do dia, no modo horário livre)</label>
+              <input
+                type="number"
+                min={0}
+                name="reserva_limite_maximo"
+                defaultValue={config?.reserva_limite_maximo ?? ""}
+                className={CLASSE_CAMPO}
+              />
+            </div>
+
+            <div>
+              <label className={CLASSE_RÓTULO}>Jantar</label>
+              <p className={CLASSE_AJUDA}>
+                Em branco usa o mesmo número do Almoço. Ignorado no modo &quot;Por horário livre&quot;.
+              </p>
+              <input
+                type="number"
+                min={0}
+                name="reserva_limite_maximo_jantar"
+                defaultValue={config?.reserva_limite_maximo_jantar ?? ""}
+                className={CLASSE_CAMPO}
+              />
+            </div>
+          </div>
+        </div>
+
+        <div>
+          <label className={CLASSE_RÓTULO}>Mensagem quando passa do limite máximo</label>
+          <textarea
+            name="reserva_mensagem_limite_maximo"
+            rows={3}
+            defaultValue={config?.reserva_mensagem_limite_maximo ?? ""}
+            placeholder="Nossas reservas do dia já estão encerradas porque todas as mesas já foram preenchidas. Nosso atendimento será apenas por ordem de chegada."
+            className={CLASSE_CAMPO_TEXTAREA}
+          />
+        </div>
+
+        <h3 className="mt-2 border-b border-neutral-800 pb-1 text-xs font-semibold uppercase tracking-wide text-neutral-400">Regras da reserva</h3>
+
         <div>
           <label className={CLASSE_RÓTULO}>
             Palavra-chave que inicia o fluxo de reserva
@@ -222,27 +362,44 @@ export default async function ReservaConfigPage({
         </div>
 
         <div className={CLASSE_SECAO}>
-          <p className={CLASSE_TITULO_SECAO}>Link de acesso do cliente</p>
+          <p className={CLASSE_TITULO_SECAO}>Alterar reserva já feita</p>
           <p className={CLASSE_AJUDA}>
-            Endereço que você manda pro cliente pra ele reservar direto (fora do Instagram) — a
-            mesma conta pode editar esse link por aqui ou pela aba Agendamento, é sempre um só.
+            Deixa o cliente mudar a QUANTIDADE de pessoas de uma reserva que já fez, direto pelo
+            Direct — pra mudar de dia, ele precisa fazer uma reserva nova. Dispara quando a
+            mensagem tem a palavra-chave de reserva (acima) JUNTO com uma das palavras de alteração
+            abaixo (ex: "quero mudar minha reserva pra 9 pessoas").
           </p>
+
           <div className="mt-3">
-            <LinkExternoEditor valorInicial={conta?.slug ?? null} />
+            <label className={CLASSE_RÓTULO}>Palavras que indicam alteração</label>
+            <input
+              type="text"
+              name="palavra_chave_alterar_reserva"
+              defaultValue={config?.palavra_chave_alterar_reserva ?? ""}
+              placeholder="mudar, alterar, trocar, editar, aumentar, diminuir, adicionar, remover"
+              className={CLASSE_CAMPO}
+            />
+            <p className={CLASSE_AJUDA}>
+              Pode escrever mais de uma variação separada por vírgula. Em branco usa a lista padrão
+              mostrada como exemplo.
+            </p>
+          </div>
+
+          <div className="mt-3">
+            <label className={CLASSE_RÓTULO}>
+              Horário limite, NO DIA da reserva, pra ainda poder alterar (depois disso, o bot avisa
+              que não dá mais e pede pra informar direto na chegada)
+            </label>
+            <input
+              type="time"
+              name="alteracao_cutoff_horario"
+              defaultValue={cutoffAlteracaoParaInput}
+              className={CLASSE_CAMPO}
+            />
           </div>
         </div>
 
-        <div className={CLASSE_SECAO}>
-          <p className={CLASSE_TITULO_SECAO}>Aparência da reserva externa</p>
-          <p className={CLASSE_AJUDA}>
-            Cor do brilho de fundo e dos botões na página pública de reserva (/r/...). Em branco,
-            usa uma cor calculada automaticamente a partir do logo do Instagram — preencha aqui só
-            se quiser escolher o tom exato à mão.
-          </p>
-          <div className="mt-3">
-            <CorDeDestaqueEditor valorInicial={conta?.cor_destaque_manual ?? ""} />
-          </div>
-        </div>
+        <h3 className="mt-2 border-b border-neutral-800 pb-1 text-xs font-semibold uppercase tracking-wide text-neutral-400">Respostas do bot</h3>
 
         <div className={CLASSE_SECAO}>
           <p className={CLASSE_TITULO_SECAO}>Mensagens do bot</p>
@@ -368,188 +525,32 @@ export default async function ReservaConfigPage({
           />
         </div>
 
-        <div>
-          <label className={CLASSE_RÓTULO}>
-            Limite normal de pessoas (só informativo)
-          </label>
-          <input
-            type="number"
-            min={0}
-            name="reserva_limite_normal"
-            defaultValue={config?.reserva_limite_normal ?? ""}
-            className={CLASSE_CAMPO}
-          />
-        </div>
+        <h3 className="mt-2 border-b border-neutral-800 pb-1 text-xs font-semibold uppercase tracking-wide text-neutral-400">Link e aparência</h3>
 
         <div className={CLASSE_SECAO}>
-          <p className={CLASSE_TITULO_SECAO}>Capacidade máxima de pessoas</p>
+          <p className={CLASSE_TITULO_SECAO}>Link de acesso do cliente</p>
           <p className={CLASSE_AJUDA}>
-            No modo &quot;Por período&quot;: um número pra cada período — é a SOMA de todas as
-            reservas já confirmadas pra aquele dia+período. No modo &quot;Por horário livre&quot;: só
-            o campo &quot;Almoço&quot; vale, como limite único pro DIA INTEIRO (soma todos os
-            horários juntos) — o campo &quot;Jantar&quot; é ignorado nesse modo. Assim que bater no
-            número, ninguém mais consegue reservar — nem uma reserva pequena que ainda caberia, se
-            pedir mais do que o que sobrou.
+            Endereço que você manda pro cliente pra ele reservar direto (fora do Instagram) — a
+            mesma conta pode editar esse link por aqui ou pela aba Agendamento, é sempre um só.
           </p>
-
-          <div className="mt-3 grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <div>
-              <label className={CLASSE_RÓTULO}>Almoço (ou limite do dia, no modo horário livre)</label>
-              <input
-                type="number"
-                min={0}
-                name="reserva_limite_maximo"
-                defaultValue={config?.reserva_limite_maximo ?? ""}
-                className={CLASSE_CAMPO}
-              />
-            </div>
-
-            <div>
-              <label className={CLASSE_RÓTULO}>Jantar</label>
-              <p className={CLASSE_AJUDA}>
-                Em branco usa o mesmo número do Almoço. Ignorado no modo &quot;Por horário livre&quot;.
-              </p>
-              <input
-                type="number"
-                min={0}
-                name="reserva_limite_maximo_jantar"
-                defaultValue={config?.reserva_limite_maximo_jantar ?? ""}
-                className={CLASSE_CAMPO}
-              />
-            </div>
-          </div>
-        </div>
-
-        <div>
-          <label className={CLASSE_RÓTULO}>Mensagem quando passa do limite máximo</label>
-          <textarea
-            name="reserva_mensagem_limite_maximo"
-            rows={3}
-            defaultValue={config?.reserva_mensagem_limite_maximo ?? ""}
-            placeholder="Nossas reservas do dia já estão encerradas porque todas as mesas já foram preenchidas. Nosso atendimento será apenas por ordem de chegada."
-            className={CLASSE_CAMPO_TEXTAREA}
-          />
-        </div>
-
-        <div>
-          <label className={CLASSE_RÓTULO}>
-            Horário limite pra reservar "Hoje" (depois disso, some a opção "Hoje" — "Amanhã" e
-            "Outro dia" continuam disponíveis)
-          </label>
-          <input
-            type="time"
-            name="reserva_cutoff_horario"
-            defaultValue={cutoffParaInput}
-            className={CLASSE_CAMPO}
-          />
-        </div>
-
-        <div>
-          <label className={CLASSE_RÓTULO}>ID da planilha do Google Sheets</label>
-          <input
-            type="text"
-            name="google_sheet_id"
-            defaultValue={config?.google_sheet_id ?? ""}
-            placeholder="Cola aqui só o ID (o trecho entre /d/ e /edit na URL da planilha)"
-            className={CLASSE_CAMPO}
-          />
-        </div>
-
-        <div className={CLASSE_SECAO}>
-          <label className="flex items-center gap-2 text-sm text-neutral-200">
-            <input
-              type="checkbox"
-              name="reserva_pausa_ativa"
-              defaultChecked={config?.reserva_pausa_ativa ?? false}
-              className={CLASSE_CHECKBOX}
-            />
-            Pausar reservas temporariamente
-          </label>
-          <p className={CLASSE_AJUDA}>
-            Enquanto estiver marcado, quem mandar a palavra-chave de reserva recebe a mensagem
-            abaixo em vez de começar o fluxo. Importante: isso não desliga sozinho depois de um
-            tempo — fica pausado até você desmarcar essa caixinha aqui manualmente.
-          </p>
-
           <div className="mt-3">
-            <label className={CLASSE_RÓTULO}>Até quando (opcional, só anotação)</label>
-            <p className={CLASSE_AJUDA}>
-              Isso aqui é só um lembrete visual pra você — o sistema não desmarca a pausa sozinho
-              nessa data, é preciso desmarcar a caixinha "Pausar reservas temporariamente" à mão.
-            </p>
-            <input
-              type="date"
-              name="reserva_pausa_data"
-              defaultValue={config?.reserva_pausa_data ?? ""}
-              className={CLASSE_CAMPO}
-            />
-          </div>
-
-          <div className="mt-3">
-            <label className={CLASSE_RÓTULO}>Mensagem durante a pausa</label>
-            <textarea
-              name="reserva_pausa_mensagem"
-              rows={3}
-              defaultValue={config?.reserva_pausa_mensagem ?? ""}
-              placeholder="No momento não estamos aceitando novas reservas por aqui. Assim que reabrirmos, avisamos por aqui."
-              className={CLASSE_CAMPO_TEXTAREA}
-            />
+            <LinkExternoEditor valorInicial={conta?.slug ?? null} />
           </div>
         </div>
 
         <div className={CLASSE_SECAO}>
-          <p className={CLASSE_TITULO_SECAO}>Bloquear datas específicas</p>
+          <p className={CLASSE_TITULO_SECAO}>Aparência da reserva externa</p>
           <p className={CLASSE_AJUDA}>
-            Diferente da pausa acima (que trava TUDO na hora), isso aqui bloqueia só os dias que
-            você escolher — o resto do fluxo continua funcionando normal, só que ninguém consegue
-            reservar pra esses dias específicos (nem clicando em "Hoje"/"Amanhã" quando bater
-            numa dessas datas, nem digitando a data na mão).
+            Cor do brilho de fundo e dos botões na página pública de reserva (/r/...). Em branco,
+            usa uma cor calculada automaticamente a partir do logo do Instagram — preencha aqui só
+            se quiser escolher o tom exato à mão.
           </p>
           <div className="mt-3">
-            <DatasBloqueadasEditor
-              nome="reserva_datas_bloqueadas"
-              valorInicial={config?.reserva_datas_bloqueadas ?? ""}
-            />
+            <CorDeDestaqueEditor valorInicial={conta?.cor_destaque_manual ?? ""} />
           </div>
         </div>
 
-        <div className={CLASSE_SECAO}>
-          <p className={CLASSE_TITULO_SECAO}>Alterar reserva já feita</p>
-          <p className={CLASSE_AJUDA}>
-            Deixa o cliente mudar a QUANTIDADE de pessoas de uma reserva que já fez, direto pelo
-            Direct — pra mudar de dia, ele precisa fazer uma reserva nova. Dispara quando a
-            mensagem tem a palavra-chave de reserva (acima) JUNTO com uma das palavras de alteração
-            abaixo (ex: "quero mudar minha reserva pra 9 pessoas").
-          </p>
-
-          <div className="mt-3">
-            <label className={CLASSE_RÓTULO}>Palavras que indicam alteração</label>
-            <input
-              type="text"
-              name="palavra_chave_alterar_reserva"
-              defaultValue={config?.palavra_chave_alterar_reserva ?? ""}
-              placeholder="mudar, alterar, trocar, editar, aumentar, diminuir, adicionar, remover"
-              className={CLASSE_CAMPO}
-            />
-            <p className={CLASSE_AJUDA}>
-              Pode escrever mais de uma variação separada por vírgula. Em branco usa a lista padrão
-              mostrada como exemplo.
-            </p>
-          </div>
-
-          <div className="mt-3">
-            <label className={CLASSE_RÓTULO}>
-              Horário limite, NO DIA da reserva, pra ainda poder alterar (depois disso, o bot avisa
-              que não dá mais e pede pra informar direto na chegada)
-            </label>
-            <input
-              type="time"
-              name="alteracao_cutoff_horario"
-              defaultValue={cutoffAlteracaoParaInput}
-              className={CLASSE_CAMPO}
-            />
-          </div>
-        </div>
+        <h3 className="mt-2 border-b border-neutral-800 pb-1 text-xs font-semibold uppercase tracking-wide text-neutral-400">Avisos e integrações</h3>
 
         <div className={CLASSE_SECAO}>
           <label className="flex items-center gap-2 text-sm text-neutral-200">
@@ -586,6 +587,17 @@ export default async function ReservaConfigPage({
             lotação — pode cadastrar mais de um número. Sem nenhum preenchido, essa conta não recebe
             esse aviso (o aviso dentro do painel continua funcionando normalmente).
           </p>
+        </div>
+
+        <div>
+          <label className={CLASSE_RÓTULO}>ID da planilha do Google Sheets</label>
+          <input
+            type="text"
+            name="google_sheet_id"
+            defaultValue={config?.google_sheet_id ?? ""}
+            placeholder="Cola aqui só o ID (o trecho entre /d/ e /edit na URL da planilha)"
+            className={CLASSE_CAMPO}
+          />
         </div>
 
         <button
