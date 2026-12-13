@@ -130,7 +130,12 @@ export default async function ReservaConfigPage({
       <form action="/api/reserva-config" method="POST" className="mt-4 flex flex-col gap-4">
         <input type="hidden" name="account_id" value={params.id} />
 
-        <h3 className="mt-2 border-b border-neutral-800 pb-1 text-xs font-semibold uppercase tracking-wide text-neutral-400">Hoje e avisos rápidos</h3>
+        <details className="group rounded-xl border border-neutral-800 bg-neutral-900/40" open>
+          <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 [&::-webkit-details-marker]:hidden">
+            <span><span className="block text-sm font-semibold text-neutral-100">Hoje e avisos rápidos</span><span className="block text-xs text-neutral-400">Pausar, bloquear datas e horário limite de hoje</span></span>
+            <span aria-hidden="true" className="text-neutral-400 transition-transform group-open:rotate-180">▾</span>
+          </summary>
+        <div className="flex flex-col gap-4 border-t border-neutral-800 p-4">
 
         <div className={CLASSE_SECAO}>
           <label className="flex items-center gap-2 text-sm text-neutral-200">
@@ -203,7 +208,14 @@ export default async function ReservaConfigPage({
           />
         </div>
 
-        <h3 className="mt-2 border-b border-neutral-800 pb-1 text-xs font-semibold uppercase tracking-wide text-neutral-400">Capacidade</h3>
+        </div>
+        </details>
+        <details className="group rounded-xl border border-neutral-800 bg-neutral-900/40" open>
+          <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 [&::-webkit-details-marker]:hidden">
+            <span><span className="block text-sm font-semibold text-neutral-100">Capacidade</span><span className="block text-xs text-neutral-400">Limites de pessoas por dia e por período</span></span>
+            <span aria-hidden="true" className="text-neutral-400 transition-transform group-open:rotate-180">▾</span>
+          </summary>
+        <div className="flex flex-col gap-4 border-t border-neutral-800 p-4">
 
         <div>
           <label className={CLASSE_RÓTULO}>
@@ -268,7 +280,14 @@ export default async function ReservaConfigPage({
           />
         </div>
 
-        <h3 className="mt-2 border-b border-neutral-800 pb-1 text-xs font-semibold uppercase tracking-wide text-neutral-400">Regras da reserva</h3>
+        </div>
+        </details>
+        <details className="group rounded-xl border border-neutral-800 bg-neutral-900/40" >
+          <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 [&::-webkit-details-marker]:hidden">
+            <span><span className="block text-sm font-semibold text-neutral-100">Regras da reserva</span><span className="block text-xs text-neutral-400">Palavra-chave, horários, períodos e alteração</span></span>
+            <span aria-hidden="true" className="text-neutral-400 transition-transform group-open:rotate-180">▾</span>
+          </summary>
+        <div className="flex flex-col gap-4 border-t border-neutral-800 p-4">
 
         <div>
           <label className={CLASSE_RÓTULO}>
@@ -399,7 +418,14 @@ export default async function ReservaConfigPage({
           </div>
         </div>
 
-        <h3 className="mt-2 border-b border-neutral-800 pb-1 text-xs font-semibold uppercase tracking-wide text-neutral-400">Respostas do bot</h3>
+        </div>
+        </details>
+        <details className="group rounded-xl border border-neutral-800 bg-neutral-900/40" >
+          <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 [&::-webkit-details-marker]:hidden">
+            <span><span className="block text-sm font-semibold text-neutral-100">Respostas do bot</span><span className="block text-xs text-neutral-400">Perguntas, regras e mensagens de confirmação</span></span>
+            <span aria-hidden="true" className="text-neutral-400 transition-transform group-open:rotate-180">▾</span>
+          </summary>
+        <div className="flex flex-col gap-4 border-t border-neutral-800 p-4">
 
         <div className={CLASSE_SECAO}>
           <p className={CLASSE_TITULO_SECAO}>Mensagens do bot</p>
@@ -525,7 +551,14 @@ export default async function ReservaConfigPage({
           />
         </div>
 
-        <h3 className="mt-2 border-b border-neutral-800 pb-1 text-xs font-semibold uppercase tracking-wide text-neutral-400">Link e aparência</h3>
+        </div>
+        </details>
+        <details className="group rounded-xl border border-neutral-800 bg-neutral-900/40" >
+          <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 [&::-webkit-details-marker]:hidden">
+            <span><span className="block text-sm font-semibold text-neutral-100">Link e aparência</span><span className="block text-xs text-neutral-400">Link do cliente e cor de destaque</span></span>
+            <span aria-hidden="true" className="text-neutral-400 transition-transform group-open:rotate-180">▾</span>
+          </summary>
+        <div className="flex flex-col gap-4 border-t border-neutral-800 p-4">
 
         <div className={CLASSE_SECAO}>
           <p className={CLASSE_TITULO_SECAO}>Link de acesso do cliente</p>
@@ -550,7 +583,14 @@ export default async function ReservaConfigPage({
           </div>
         </div>
 
-        <h3 className="mt-2 border-b border-neutral-800 pb-1 text-xs font-semibold uppercase tracking-wide text-neutral-400">Avisos e integrações</h3>
+        </div>
+        </details>
+        <details className="group rounded-xl border border-neutral-800 bg-neutral-900/40" >
+          <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 [&::-webkit-details-marker]:hidden">
+            <span><span className="block text-sm font-semibold text-neutral-100">Avisos e integrações</span><span className="block text-xs text-neutral-400">Lembrete, WhatsApp do admin e Google Sheets</span></span>
+            <span aria-hidden="true" className="text-neutral-400 transition-transform group-open:rotate-180">▾</span>
+          </summary>
+        <div className="flex flex-col gap-4 border-t border-neutral-800 p-4">
 
         <div className={CLASSE_SECAO}>
           <label className="flex items-center gap-2 text-sm text-neutral-200">
@@ -600,12 +640,16 @@ export default async function ReservaConfigPage({
           />
         </div>
 
+        </div>
+        </details>
+        <div className="sticky bottom-0 z-10 -mx-1 border-t border-neutral-800 bg-neutral-950/90 px-1 py-3 backdrop-blur">
         <button
           type="submit"
           className={CLASSE_BOTAO_SALVAR}
         >
           Salvar configuração
         </button>
+        </div>
       </form>
     </div>
   );
