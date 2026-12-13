@@ -1,3 +1,4 @@
+import { kapsoAtivo } from "@/lib/kapsoApi";
 import { criarClienteAdmin } from "@/lib/supabase/admin";
 import { Interruptor } from "@/app/contas/Interruptor";
 import DatasBloqueadasEditor from "./DatasBloqueadasEditor";
@@ -130,7 +131,7 @@ export default async function ReservaConfigPage({
       <form action="/api/reserva-config" method="POST" className="mt-4 flex flex-col gap-4">
         <input type="hidden" name="account_id" value={params.id} />
 
-        <nav aria-label="Seções da reserva" className="sticky top-0 z-20 -mx-1 flex gap-1 overflow-x-auto border-b border-neutral-800 bg-neutral-950/90 px-1 py-2 backdrop-blur"><a href="#hoje" className="shrink-0 rounded-md px-3 py-1.5 text-xs text-neutral-300 hover:bg-neutral-800 hover:text-neutral-50">Hoje</a><a href="#regras" className="shrink-0 rounded-md px-3 py-1.5 text-xs text-neutral-300 hover:bg-neutral-800 hover:text-neutral-50">Regras</a><a href="#capacidade" className="shrink-0 rounded-md px-3 py-1.5 text-xs text-neutral-300 hover:bg-neutral-800 hover:text-neutral-50">Capacidade</a><a href="#mensagens" className="shrink-0 rounded-md px-3 py-1.5 text-xs text-neutral-300 hover:bg-neutral-800 hover:text-neutral-50">Mensagens</a><a href="#avisos" className="shrink-0 rounded-md px-3 py-1.5 text-xs text-neutral-300 hover:bg-neutral-800 hover:text-neutral-50">Avisos</a><a href="#link" className="shrink-0 rounded-md px-3 py-1.5 text-xs text-neutral-300 hover:bg-neutral-800 hover:text-neutral-50">Link</a></nav>
+        <nav aria-label="Seções da reserva" className="flex flex-wrap gap-1.5 rounded-xl border border-neutral-800 bg-neutral-900/40 p-1.5"><a href="#hoje" className="rounded-lg px-3 py-1.5 text-xs text-neutral-300 hover:bg-neutral-800 hover:text-neutral-50">Hoje</a><a href="#regras" className="rounded-lg px-3 py-1.5 text-xs text-neutral-300 hover:bg-neutral-800 hover:text-neutral-50">Regras</a><a href="#capacidade" className="rounded-lg px-3 py-1.5 text-xs text-neutral-300 hover:bg-neutral-800 hover:text-neutral-50">Capacidade</a><a href="#mensagens" className="rounded-lg px-3 py-1.5 text-xs text-neutral-300 hover:bg-neutral-800 hover:text-neutral-50">Mensagens</a><a href="#avisos" className="rounded-lg px-3 py-1.5 text-xs text-neutral-300 hover:bg-neutral-800 hover:text-neutral-50">Avisos</a><a href="#link" className="rounded-lg px-3 py-1.5 text-xs text-neutral-300 hover:bg-neutral-800 hover:text-neutral-50">Link</a></nav>
         <section id="hoje" className="grid scroll-mt-14 grid-cols-1 items-start gap-4 lg:grid-cols-2">
         <h3 className="border-b border-neutral-800 pb-1 text-xs font-semibold uppercase tracking-wide text-neutral-400 lg:col-span-2">Hoje e avisos rápidos</h3>
         <div className="min-w-0 lg:col-span-2">
@@ -574,7 +575,7 @@ export default async function ReservaConfigPage({
         </section>
         <section id="avisos" className="grid scroll-mt-14 grid-cols-1 items-start gap-4 lg:grid-cols-2">
         <h3 className="border-b border-neutral-800 pb-1 text-xs font-semibold uppercase tracking-wide text-neutral-400 lg:col-span-2">Avisos e integrações</h3>
-        <div className="min-w-0">
+        <div className={`min-w-0 ${kapsoAtivo() ? "" : "hidden"}`}>
         <div className={CLASSE_SECAO}>
           <label className="flex items-center gap-2 text-sm text-neutral-200">
             <input
@@ -602,7 +603,7 @@ export default async function ReservaConfigPage({
           </div>
         </div>
         </div>
-        <div className="min-w-0">
+        <div className={`min-w-0 ${kapsoAtivo() ? "" : "hidden"}`}>
         <div className={CLASSE_SECAO}>
           <label className={CLASSE_RÓTULO}>WhatsApp do admin (avisos de lotação)</label>
           <WhatsAppsAdminEditor valorInicial={config?.reserva_admin_whatsapp ?? ""} />

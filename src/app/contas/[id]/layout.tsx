@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { criarClienteAdmin } from "@/lib/supabase/admin";
+import { kapsoAtivo } from "@/lib/kapsoApi";
 import AbasDaConta from "./AbasDaConta";
 
 export const dynamic = "force-dynamic";
@@ -49,7 +50,7 @@ export default async function ContaLayout({
               agendamentoHabilitado={config?.agendamento_habilitado ?? false}
               buscaHabilitada={config?.busca_automatica_habilitada ?? false}
               leadsHabilitado={config?.leads_habilitado ?? false}
-              whatsappHabilitado={configWhatsapp?.habilitado ?? false}
+              whatsappHabilitado={(configWhatsapp?.habilitado ?? false) && kapsoAtivo()}
             />
 
             <div className="mt-6">{children}</div>
