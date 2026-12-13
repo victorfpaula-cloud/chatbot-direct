@@ -342,8 +342,13 @@ export async function responderComGemini(
   const instrucaoSobreLinks =
     "Quando for útil mandar um link (ex: página de unidades, endereço ou pedidos) naquele momento da conversa — não em toda resposta, só quando fizer sentido de verdade —, faça assim: escreva a explicação normalmente e termine essa primeira parte com uma frase que anuncia o link (ex: \"vou te mandar o link aqui embaixo\"). Depois, uma linha contendo somente ---. Na linha seguinte, o link sozinho numa linha. Se fizer sentido, pode escrever uma frase curta de fechamento, do jeito que você escreveria normalmente, em linha própria abaixo do link (nunca na mesma linha). Nunca use --- para outra coisa.";
 
+  // Dia e hora de AGORA (São Paulo) — sem isso o Gemini não sabe que dia é hoje e respondia "estamos
+  // abertos" num domingo em que o horário é diferente (caso Stop Bike). Vale pra todas as contas.
+  const instrucaoSobreHorario = montarInstrucaoSobreDiaEHora(new Date());
+
   const promptDoSistema = [
     promptBaseDoSistema,
+    instrucaoSobreHorario,
     instrucaoSobreReserva,
     instrucaoSobreContinuidade,
     instrucaoSobreLinks,
@@ -433,4 +438,20 @@ function normalizar(texto: string): string {
 
 function aguardar(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+
+/** Texto fixo que diz ao Gemini que dia/hora é agora e como responder sobre horário de funcionamento. */
+export function montarInstrucaoSobreDiaEHora(agora: Date): string {
+  const partes = new Intl.DateTimeFormat("pt-BR", {
+    timeZone: "America/Sao_Paulo",
+    weekday: "long",
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).format(agora);
+  return `AGORA: ${partes} (horário de São Paulo). Quando a pessoa perguntar se está aberto, que horas abre/fecha ou sobre o horário de funcionamento, SEMPRE confira o dia da semana de hoje (ou do dia que ela perguntou) na base de conhecimento: cada dia pode ter um horário diferente (ex: domingo costuma ser diferente). Informe o horário exato DAQUELE dia e diga claramente se hoje abre, já fechou ou não abre. Nunca responda "estamos abertos" sem ter conferido o dia da semana e a hora de agora. Se for domingo (ou outro dia com horário especial), diga o horário específico desse dia.`;
 }
