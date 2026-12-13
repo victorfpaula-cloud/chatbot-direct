@@ -1,7 +1,7 @@
 import { criarClienteAdmin } from "@/lib/supabase/admin";
 import { agoraEmSaoPaulo, passouDoCutoff } from "@/lib/reservas";
 import { hojeEmSaoPauloISO } from "@/lib/datas";
-import { enviarWhatsAppTemplate } from "@/lib/kapsoApi";
+import { enviarWhatsAppTemplate, kapsoAtivo } from "@/lib/kapsoApi";
 
 // Lembrete de comparecimento: mensagem automática por WhatsApp, uma vez por dia, pra quem confirmou
 // reserva de JANTAR pra HOJE (ver enviarLembretesDaConta abaixo pro motivo de excluir almoço) —
@@ -106,6 +106,10 @@ async function enviarLembretesDaConta(
  * frequência exata do cron (a cada 10min, 15min...), o lembrete sai uma vez só, no primeiro run
  * em ou depois do horário configurado, nunca de novo no mesmo dia. */
 export async function processarLembretesDeReserva(admin: Admin): Promise<ResultadoDoLembrete[]> {
+  // Kapso desligado (ver kapsoAtivo): não há nada a enviar e, principalmente, NÃO marca o
+  // lembrete do dia como enviado — assim, ao reativar, ele volta a sair normalmente.
+  if (!kapsoAtivo()) return [];
+
   const agora = agoraEmSaoPaulo();
   const hoje = hojeEmSaoPauloISO();
 

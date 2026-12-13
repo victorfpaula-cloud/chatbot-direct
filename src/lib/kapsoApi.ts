@@ -9,6 +9,13 @@
 // texto livre fora dessa janela; só template pré-aprovado pela Meta funciona sempre.
 const KAPSO_API_URL = "https://api.kapso.ai/meta/whatsapp/v24.0";
 
+/** Interruptor geral do envio por WhatsApp via Kapso. DESLIGADO por padrão: o dono não usa mais o
+ * Kapso (pedido de dezembro/2026) e o envio vinha falhando com 404 desde setembro. Para voltar a
+ * usar, basta definir KAPSO_ATIVO=1 na Vercel. O código e as chaves do Kapso ficam como estão. */
+export function kapsoAtivo(): boolean {
+  return process.env.KAPSO_ATIVO === "1";
+}
+
 /** "11999998888" -> "5511999998888". Números digitados já com código do país (12-13 dígitos) ficam
  * como estão — só completa quando parece um número brasileiro sem o 55 na frente. */
 function normalizarNumeroBR(numero: string): string {
@@ -26,6 +33,9 @@ export async function enviarWhatsAppTemplate(
   idioma: string,
   parametros: string[]
 ): Promise<boolean> {
+  // Desligado: não tenta enviar e não registra erro (ver kapsoAtivo).
+  if (!kapsoAtivo()) return false;
+
   const apiKey = process.env.KAPSO_API_KEY;
   const phoneNumberId = process.env.KAPSO_PHONE_NUMBER_ID;
   if (!apiKey || !phoneNumberId) {

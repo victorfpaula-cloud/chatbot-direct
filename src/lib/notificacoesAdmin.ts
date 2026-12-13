@@ -4,7 +4,7 @@ import {
   notificarLotacaoParcial as notificarLotacaoParcialPush,
   notificarLotacaoAtingida as notificarLotacaoAtingidaPush,
 } from "@/lib/webPush";
-import { enviarWhatsAppTemplate } from "@/lib/kapsoApi";
+import { enviarWhatsAppTemplate, kapsoAtivo } from "@/lib/kapsoApi";
 
 type Admin = ReturnType<typeof criarClienteAdmin>;
 
@@ -28,6 +28,7 @@ const IDIOMA_TEMPLATE = "pt_BR";
 /** Zero, um ou vários números — guardados como texto separado por vírgula (ver
  * WhatsAppsAdminEditor.tsx/reserva-config/route.ts). */
 async function buscarWhatsAppsDoAdmin(admin: Admin, accountId: string): Promise<string[]> {
+  if (!kapsoAtivo()) return [];
   const { data } = await admin
     .from("chatbot_account_settings")
     .select("reserva_admin_whatsapp")
@@ -50,6 +51,7 @@ async function buscarNomeDaConta(admin: Admin, accountId: string): Promise<strin
  * imobiliária pode querer mandar lead pra um WhatsApp diferente do de reserva, caso um dia tenha
  * as duas coisas ativas). */
 async function buscarWhatsAppsDoLead(admin: Admin, accountId: string): Promise<string[]> {
+  if (!kapsoAtivo()) return [];
   const { data } = await admin
     .from("chatbot_account_settings")
     .select("leads_admin_whatsapp")
