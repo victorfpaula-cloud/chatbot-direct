@@ -22,6 +22,19 @@ export default function AbasDaReserva() {
     }
   }, [aba]);
 
+  // "Horário de funcionamento" só vale no modo "Por horário livre": no modo "Por período" o bloco
+  // some da tela, mas continua no formulário (só ganha "hidden"), então salvar não perde nada.
+  useEffect(() => {
+    const select = document.querySelector<HTMLSelectElement>('select[name="reserva_modo"]');
+    if (!select) return;
+    const aplicar = () => {
+      document.querySelectorAll("[data-so-modo-horario]").forEach((el) => el.classList.toggle("hidden", select.value !== "horario"));
+    };
+    aplicar();
+    select.addEventListener("change", aplicar);
+    return () => select.removeEventListener("change", aplicar);
+  }, []);
+
   return (
     <div role="tablist" aria-label="Seções da reserva" className="grid grid-cols-3 gap-1 rounded-xl border border-neutral-800 bg-neutral-900/40 p-1 sm:grid-cols-6">
       {ABAS.map((a) => (

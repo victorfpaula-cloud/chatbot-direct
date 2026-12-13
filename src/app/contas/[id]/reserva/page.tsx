@@ -352,7 +352,7 @@ export default async function ReservaConfigPage({
           </div>
         </div>
         </div>
-        <div className="min-w-0 lg:col-span-2">
+        <div data-so-modo-horario="" className="min-w-0 lg:col-span-2">
         <div className={CLASSE_SECAO}>
           <p className={CLASSE_TITULO_SECAO}>Horário de funcionamento</p>
           <p className={CLASSE_AJUDA}>
