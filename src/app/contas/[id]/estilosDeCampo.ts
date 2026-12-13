@@ -21,5 +21,5 @@ export const CLASSE_ESTADO_DESLIGADO =
 // elementos (checkbox, editor customizado) e por isso não encaixam direto na API de props de
 // CartaoDeSecao (que só aceita título+descrição simples). Mesmas classes, sem o componente.
 export const CLASSE_SECAO =
-  "relative overflow-hidden rounded-2xl border border-white/10 bg-white/[0.04] p-5 shadow-[inset_0_1px_0_rgba(255,255,255,0.04),0_10px_24px_-12px_rgba(0,0,0,0.5)] [backdrop-filter:blur(20px)_url(#vidro-cartao-contas)] [-webkit-backdrop-filter:blur(20px)_url(#vidro-cartao-contas)]";
+  "relative overflow-hidden rounded-2xl border border-white/10 bg-white/[0.04] p-3 sm:p-5 shadow-[inset_0_1px_0_rgba(255,255,255,0.04),0_10px_24px_-12px_rgba(0,0,0,0.5)] [backdrop-filter:blur(20px)_url(#vidro-cartao-contas)] [-webkit-backdrop-filter:blur(20px)_url(#vidro-cartao-contas)]";
 export const CLASSE_TITULO_SECAO = "text-sm font-semibold text-neutral-100";
