@@ -10,7 +10,7 @@ const nextConfig = {
         // worker das notificações push, precisa ser sempre revalidado pra não demorar a pegar
         // atualização de código.
         source:
-          "/((?!_next/static|_next/image|icon.png|apple-icon.png|reservas/icon.png|reservas/apple-icon.png|reservas-manifest.webmanifest|reservas-logo.png|reservas-icon.png|reservas-splash-v2.mp4).*)",
+          "/((?!_next/static|_next/image|icon.png|apple-icon.png|admin-reservas-manifest.webmanifest|reservas/icon.png|reservas/apple-icon.png|reservas-manifest.webmanifest|reservas-logo.png|reservas-icon.png|reservas-splash-v2.mp4).*)",
         headers: [
           {
             key: "Cache-Control",
@@ -26,7 +26,7 @@ const nextConfig = {
         // reservas-splash-v2.mp4) em vez de só sobrescrever o conteúdo — senão quem já abriu o
         // app antes fica com a versão velha em cache por até 7 dias.
         source:
-          "/(icon.png|apple-icon.png|reservas/icon.png|reservas/apple-icon.png|reservas-manifest.webmanifest|reservas-logo.png|reservas-icon.png|reservas-splash-v2.mp4)",
+          "/(icon.png|apple-icon.png|admin-reservas-manifest.webmanifest|reservas/icon.png|reservas/apple-icon.png|reservas-manifest.webmanifest|reservas-logo.png|reservas-icon.png|reservas-splash-v2.mp4)",
         headers: [
           {
             key: "Cache-Control",
