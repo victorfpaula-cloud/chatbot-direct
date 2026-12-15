@@ -1,7 +1,8 @@
 import Link from "next/link";
+import SeletorDeDia from "./SeletorDeDia";
 import { criarClienteAdmin } from "@/lib/supabase/admin";
 import { hojeEmSaoPauloISO, somarDiasISO } from "@/lib/datas";
-import { CLASSE_SECAO, CLASSE_TITULO_SECAO } from "../[id]/estilosDeCampo";
+import { CLASSE_SECAO } from "../[id]/estilosDeCampo";
 import {
   type Reserva,
   type LimitesPorPeriodo,
@@ -105,42 +106,24 @@ export default async function ReservasMasterPage({
         Todas as contas. Confirmar, editar ou excluir aqui reflete direto na conta de cada restaurante.
       </p>
 
-      <form method="GET" className="mt-5 grid grid-cols-[48px_1fr_48px] items-stretch gap-2">
-        <Link href={`/contas/reservas?data=${diaAnterior}`} aria-label="Dia anterior" className={`${BOTAO_VIDRO} text-lg`}>
+      <div className={`${VIDRO} mt-5 grid grid-cols-[44px_1fr_44px] items-stretch rounded-2xl`}>
+        <Link href={`/contas/reservas?data=${diaAnterior}`} aria-label="Dia anterior" className="flex items-center justify-center rounded-l-2xl text-lg text-neutral-300 transition hover:bg-white/[0.08]">
           &lsaquo;
         </Link>
-        <div className={`${VIDRO} relative rounded-xl px-3 py-2 text-center`}>
+        <div className="border-x border-white/10 px-3 py-2 text-center">
           <label htmlFor="data-reservas" className="block text-sm font-semibold text-neutral-100">
             {formatarDataParaRotulo(dataSelecionada, hojeISO)}
           </label>
-          <input
-            id="data-reservas"
-            type="date"
-            name="data"
-            defaultValue={dataSelecionada}
-            className="mt-0.5 w-full min-w-0 bg-transparent text-center text-xs text-indigo-200 [color-scheme:dark] focus:outline-none"
-          />
+          <SeletorDeDia valor={dataSelecionada} />
         </div>
-        <Link href={`/contas/reservas?data=${diaSeguinte}`} aria-label="Dia seguinte" className={`${BOTAO_VIDRO} text-lg`}>
+        <Link href={`/contas/reservas?data=${diaSeguinte}`} aria-label="Dia seguinte" className="flex items-center justify-center rounded-r-2xl text-lg text-neutral-300 transition hover:bg-white/[0.08]">
           &rsaquo;
         </Link>
-        <button type="submit" className={`${BOTAO_VIDRO} col-span-3 px-4 py-2.5 text-sm font-semibold text-indigo-200`}>
-          Ver esse dia
-        </button>
-      </form>
-
-      <div className="mt-4 grid grid-cols-3 gap-2">
-        {[
-          { n: totalDeReservas, r: "reservas" },
-          { n: totalDePessoas, r: "pessoas" },
-          { n: contasComReserva.length, r: "contas ativas" },
-        ].map((c) => (
-          <div key={c.r} className={`${VIDRO} rounded-2xl px-3 py-2.5`}>
-            <p className="text-xl font-semibold tabular-nums text-neutral-50">{c.n}</p>
-            <p className="text-[11px] text-neutral-400">{c.r}</p>
-          </div>
-        ))}
       </div>
+      <p className="mt-3 text-sm text-neutral-400">
+        <span className="font-semibold text-neutral-200">{totalDeReservas}</span> reserva(s) ·{" "}
+        <span className="font-semibold text-neutral-200">{totalDePessoas}</span> pessoa(s) em {contasComReserva.length} conta(s)
+      </p>
 
       <div className="mt-4 flex flex-col gap-3">
         {contasComReserva.length === 0 && (
@@ -168,48 +151,48 @@ export default async function ReservasMasterPage({
             (a, b) => chaveDeOrdenacao(a).localeCompare(chaveDeOrdenacao(b))
           );
 
-          if (reservas.length === 0) {
-            return (
-              <div key={conta.id} className={`${VIDRO} flex items-center justify-between gap-3 rounded-2xl px-4 py-3`}>
-                <p className="text-sm font-medium text-neutral-100">{conta.page_name}</p>
-                <div className="flex items-center gap-3">
-                  <span className="text-xs text-neutral-500">Sem reservas</span>
+          const totalPessoasConta = reservas.reduce((soma, r) => soma + (r.quantidade_pessoas ?? 0), 0);
+
+          return (
+            <details
+              key={conta.id}
+              open={reservas.length > 0}
+              className={`group ${VIDRO} rounded-2xl`}
+            >
+              <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-3.5 [&::-webkit-details-marker]:hidden">
+                <span className="min-w-0">
+                  <span className="block truncate text-sm font-semibold text-neutral-100">{conta.page_name}</span>
+                  <span className="block text-xs text-neutral-400">
+                    {reservas.length === 0
+                      ? "Sem reservas neste dia"
+                      : `${reservas.length} reserva(s) · ${totalPessoasConta} pessoa(s)`}
+                  </span>
+                </span>
+                <span aria-hidden="true" className="text-neutral-400 transition-transform group-open:rotate-180">▾</span>
+              </summary>
+              <div className="border-t border-white/10 px-3 pb-3 pt-2">
+                <div className="mb-1 flex justify-end">
                   <Link href={`/contas/${conta.id}/reserva`} className="text-xs text-indigo-300 underline-offset-2 hover:underline">
                     Configurar
                   </Link>
                 </div>
+                {reservas.length === 0 ? (
+                  <p className="py-2 text-sm text-neutral-500">Nenhuma reserva pra esse dia.</p>
+                ) : (
+                  <div className="divide-y divide-neutral-800">
+                    {periodosOrdenados.map((periodo) => (
+                      <CartaoDePeriodo
+                        key={periodo}
+                        periodo={periodo}
+                        reservas={porPeriodo.get(periodo)!}
+                        limites={limites}
+                        hrefAtualizar={hrefAtualizar}
+                      />
+                    ))}
+                  </div>
+                )}
               </div>
-            );
-          }
-
-          return (
-            <div key={conta.id} className={CLASSE_SECAO}>
-              <div className="flex items-center justify-between gap-3">
-                <p className={CLASSE_TITULO_SECAO}>{conta.page_name}</p>
-                <Link
-                  href={`/contas/${conta.id}/reserva`}
-                  className="text-xs text-indigo-300 underline-offset-2 hover:underline"
-                >
-                  Configurar
-                </Link>
-              </div>
-
-              {reservas.length === 0 ? (
-                <p className="mt-3 text-sm text-neutral-500">Nenhuma reserva pra esse dia.</p>
-              ) : (
-                <div className="mt-3 divide-y divide-neutral-800">
-                  {periodosOrdenados.map((periodo) => (
-                    <CartaoDePeriodo
-                      key={periodo}
-                      periodo={periodo}
-                      reservas={porPeriodo.get(periodo)!}
-                      limites={limites}
-                      hrefAtualizar={hrefAtualizar}
-                    />
-                  ))}
-                </div>
-              )}
-            </div>
+            </details>
           );
         })}
       </div>
