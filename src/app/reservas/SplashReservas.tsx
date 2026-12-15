@@ -72,7 +72,7 @@ export function SplashReservas() {
 
   return (
     <div
-      className="fixed inset-0 z-[9999] flex items-center justify-center bg-[#171717] transition-opacity"
+      className="fixed inset-0 z-[9999] flex items-center justify-center bg-[#f6f6f6] transition-opacity"
       style={{ opacity: saindo ? 0 : 1, pointerEvents: saindo ? "none" : "auto", transitionDuration: "400ms" }}
     >
       <video
@@ -86,7 +86,7 @@ export function SplashReservas() {
         // fora" era o corte do cover, não o tamanho). Como a proporção do vídeo é um pouco
         // diferente da tela do celular, pode sobrar uma tarjinha escura em cima/embaixo — mas
         // como é a MESMA cor do fundo, não chama atenção como o retângulo da versão pequena.
-        className="h-full w-full object-contain"
+        className="h-full w-full object-cover"
       />
     </div>
   );
