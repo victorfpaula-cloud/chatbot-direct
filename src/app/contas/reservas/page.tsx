@@ -87,63 +87,62 @@ export default async function ReservasMasterPage({
 
   const hrefAtualizar = `/contas/reservas?data=${dataSelecionada}`;
 
+  const VIDRO =
+    "border border-white/10 bg-white/[0.06] shadow-[inset_0_1px_0_rgba(255,255,255,0.07)] [backdrop-filter:blur(14px)] [-webkit-backdrop-filter:blur(14px)]";
+  const BOTAO_VIDRO = `${VIDRO} flex items-center justify-center rounded-xl text-neutral-200 transition hover:bg-white/[0.1] active:scale-[0.98]`;
+  const diaAnterior = somarDiasISO(dataSelecionada, -1);
+  const diaSeguinte = somarDiasISO(dataSelecionada, 1);
+
   return (
-    <main className="mx-auto max-w-4xl px-6 py-10 md:max-w-5xl md:px-10 lg:max-w-6xl lg:px-12">
-      <div className="flex items-start justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-semibold">Reservas — todas as contas</h1>
-          <p className="mt-1 text-sm text-neutral-400">
-            Confirmar presença, editar ou excluir aqui mesmo reflete direto na conta de cada
-            restaurante — mesmo painel que a equipe usa em /reservas.
-          </p>
-        </div>
-        <Link
-          href="/contas"
-          className="shrink-0 rounded-xl border border-white/10 bg-white/[0.04] px-4 py-2 text-sm text-neutral-300 transition hover:bg-white/[0.08]"
-        >
+    <main className="mx-auto max-w-4xl px-3 py-6 sm:px-6 sm:py-10 md:max-w-5xl md:px-10 lg:max-w-6xl lg:px-12">
+      <div className="flex items-center justify-between gap-3">
+        <h1 className="text-2xl font-semibold">Reservas</h1>
+        <Link href="/contas" className={`${BOTAO_VIDRO} px-4 py-2 text-sm`}>
           Voltar
         </Link>
       </div>
+      <p className="mt-1 text-xs text-neutral-500">
+        Todas as contas. Confirmar, editar ou excluir aqui reflete direto na conta de cada restaurante.
+      </p>
 
-      <form method="GET" className="mt-6 flex flex-wrap items-end gap-3">
-        <div>
-          <label className="text-xs font-medium text-neutral-400">Dia</label>
+      <form method="GET" className="mt-5 grid grid-cols-[48px_1fr_48px] items-stretch gap-2">
+        <Link href={`/contas/reservas?data=${diaAnterior}`} aria-label="Dia anterior" className={`${BOTAO_VIDRO} text-lg`}>
+          &lsaquo;
+        </Link>
+        <div className={`${VIDRO} relative rounded-xl px-3 py-2 text-center`}>
+          <label htmlFor="data-reservas" className="block text-sm font-semibold text-neutral-100">
+            {formatarDataParaRotulo(dataSelecionada, hojeISO)}
+          </label>
           <input
+            id="data-reservas"
             type="date"
             name="data"
             defaultValue={dataSelecionada}
-            className="mt-1.5 rounded-xl border border-white/10 bg-black/25 px-3.5 py-2.5 text-sm text-neutral-100 focus:border-indigo-500/50 focus:outline-none focus:ring-1 focus:ring-indigo-500/30"
+            className="mt-0.5 w-full min-w-0 bg-transparent text-center text-xs text-indigo-200 [color-scheme:dark] focus:outline-none"
           />
         </div>
-        <button
-          type="submit"
-          className="rounded-xl border border-indigo-500/30 bg-indigo-500/10 px-4 py-2.5 text-sm font-semibold text-indigo-200 transition hover:border-indigo-400/50 hover:bg-indigo-500/20"
-        >
+        <Link href={`/contas/reservas?data=${diaSeguinte}`} aria-label="Dia seguinte" className={`${BOTAO_VIDRO} text-lg`}>
+          &rsaquo;
+        </Link>
+        <button type="submit" className={`${BOTAO_VIDRO} col-span-3 px-4 py-2.5 text-sm font-semibold text-indigo-200`}>
           Ver esse dia
         </button>
-        <div className="flex gap-2">
-          <Link
-            href={`/contas/reservas?data=${somarDiasISO(dataSelecionada, -1)}`}
-            className="rounded-xl border border-white/10 bg-white/[0.04] px-3.5 py-2.5 text-sm text-neutral-300 transition hover:bg-white/[0.08]"
-          >
-            ← Dia anterior
-          </Link>
-          <Link
-            href={`/contas/reservas?data=${somarDiasISO(dataSelecionada, 1)}`}
-            className="rounded-xl border border-white/10 bg-white/[0.04] px-3.5 py-2.5 text-sm text-neutral-300 transition hover:bg-white/[0.08]"
-          >
-            Dia seguinte →
-          </Link>
-        </div>
       </form>
 
-      <p className="mt-4 text-sm text-neutral-400">
-        <span className="font-semibold text-neutral-200">{formatarDataParaRotulo(dataSelecionada, hojeISO)}</span> —{" "}
-        {totalDeReservas} reserva(s), {totalDePessoas} pessoa(s) no total, em {contasComReserva.length} conta(s) com
-        Reserva ativa.
-      </p>
+      <div className="mt-4 grid grid-cols-3 gap-2">
+        {[
+          { n: totalDeReservas, r: "reservas" },
+          { n: totalDePessoas, r: "pessoas" },
+          { n: contasComReserva.length, r: "contas ativas" },
+        ].map((c) => (
+          <div key={c.r} className={`${VIDRO} rounded-2xl px-3 py-2.5`}>
+            <p className="text-xl font-semibold tabular-nums text-neutral-50">{c.n}</p>
+            <p className="text-[11px] text-neutral-400">{c.r}</p>
+          </div>
+        ))}
+      </div>
 
-      <div className="mt-6 flex flex-col gap-4">
+      <div className="mt-4 flex flex-col gap-3">
         {contasComReserva.length === 0 && (
           <div className={CLASSE_SECAO}>
             <p className="text-sm text-neutral-400">Nenhuma conta com Reserva ativada ainda.</p>
@@ -168,6 +167,20 @@ export default async function ReservasMasterPage({
           const periodosOrdenados = Array.from(porPeriodo.keys()).sort(
             (a, b) => chaveDeOrdenacao(a).localeCompare(chaveDeOrdenacao(b))
           );
+
+          if (reservas.length === 0) {
+            return (
+              <div key={conta.id} className={`${VIDRO} flex items-center justify-between gap-3 rounded-2xl px-4 py-3`}>
+                <p className="text-sm font-medium text-neutral-100">{conta.page_name}</p>
+                <div className="flex items-center gap-3">
+                  <span className="text-xs text-neutral-500">Sem reservas</span>
+                  <Link href={`/contas/${conta.id}/reserva`} className="text-xs text-indigo-300 underline-offset-2 hover:underline">
+                    Configurar
+                  </Link>
+                </div>
+              </div>
+            );
+          }
 
           return (
             <div key={conta.id} className={CLASSE_SECAO}>
