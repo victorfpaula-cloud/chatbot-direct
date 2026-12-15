@@ -24,7 +24,10 @@ export async function POST(request: NextRequest) {
   const { data: funcionario, error } = await admin
     .from("chatbot_funcionarios")
     .select("id, senha_hash, chatbot_accounts(active)")
-    .eq("usuario", usuario)
+    // Sem diferenciar maiúscula de minúscula: o teclado do celular costuma pôr a primeira letra em
+    // maiúscula ("victor" virava "Victor") e o login falhava como "usuário ou senha incorretos".
+    // ilike sem curingas (% e _ escapados) = igualdade ignorando caixa.
+    .ilike("usuario", usuario.replace(/[\\%_]/g, (c) => `\\${c}`))
     .maybeSingle();
 
   // Mesma mensagem genérica pra usuário inexistente ou senha errada — não dá pra alguém tentando

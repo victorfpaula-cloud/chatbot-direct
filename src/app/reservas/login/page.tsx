@@ -51,6 +51,10 @@ export default function LoginDeFuncionarioPage({
               name="usuario"
               required
               autoFocus
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+              autoComplete="username"
               className="mt-1 w-full rounded-lg border border-neutral-700 bg-neutral-900 px-3 py-2 text-sm"
             />
           </div>
@@ -61,6 +65,7 @@ export default function LoginDeFuncionarioPage({
               type="password"
               name="senha"
               required
+              autoComplete="current-password"
               className="mt-1 w-full rounded-lg border border-neutral-700 bg-neutral-900 px-3 py-2 text-sm"
             />
           </div>
