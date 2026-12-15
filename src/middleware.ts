@@ -327,7 +327,7 @@ export const config = {
     // funcionário antes de ele logar — nenhum dos dois tem sessão de admin.
     // sw.js (service worker das notificações push) também precisa ficar público — o navegador
     // busca esse arquivo sozinho, sem sessão nenhuma, pra manter o registro atualizado.
-    // reservas-splash.mp4 (vídeo da tela de abertura) pelo mesmo motivo: a splash aparece até na
+    // reservas-splash-v2.mp4 (vídeo da tela de abertura) pelo mesmo motivo: a splash aparece até na
     // tela de login do funcionário (a pessoa ainda nem tem sessão nesse momento).
     // reservas-avatares/ (fotos cadastradas à mão, ver foto_manual_url em PainelDeReservas.tsx):
     // é o próprio navegador de quem já está logado que busca essa imagem direto via <img src>,
@@ -345,6 +345,6 @@ export const config = {
     // CRON_SECRET. FALTAVA essa exceção aqui (bug real, ver comentário no topo do arquivo): sem
     // ela, todo request batia direto no redirect pra /login antes de chegar na rota, e as duas
     // rotas de cron nunca funcionaram de verdade.
-    "/((?!api/webhook/instagram|api/webhook/whatsapp|api/r/|api/site/|api/cron/|_next/static|_next/image|favicon.ico|icon.png|apple-icon.png|manifest.webmanifest|sw.js|reservas/icon.png|reservas/apple-icon.png|reservas-manifest.webmanifest|reservas-logo.png|reservas-icon.png|reservas-splash.mp4|reservas-avatares/|r/|cardapio/|cardapio-fotos/|api/cardapio/adm/|site$).*)",
+    "/((?!api/webhook/instagram|api/webhook/whatsapp|api/r/|api/site/|api/cron/|_next/static|_next/image|favicon.ico|icon.png|apple-icon.png|manifest.webmanifest|sw.js|reservas/icon.png|reservas/apple-icon.png|reservas-manifest.webmanifest|reservas-logo.png|reservas-icon.png|reservas-splash-v2.mp4|reservas-avatares/|r/|cardapio/|cardapio-fotos/|api/cardapio/adm/|site$).*)",
   ],
 };

@@ -76,7 +76,7 @@ export function SplashReservas() {
       style={{ opacity: saindo ? 0 : 1, pointerEvents: saindo ? "none" : "auto", transitionDuration: "400ms" }}
     >
       <video
-        src="/reservas-splash.mp4"
+        src="/reservas-splash-v2.mp4"
         autoPlay
         muted
         playsInline
