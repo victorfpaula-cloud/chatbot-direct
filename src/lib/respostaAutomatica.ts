@@ -2,6 +2,7 @@ import { criarClienteAdmin } from "@/lib/supabase/admin";
 import { enviarMensagemDirect, buscarPerfilDoCliente } from "@/lib/metaMessaging";
 import { gerarRespostaComGemini, detectarReclamacao, type TrocaAnterior } from "@/lib/gemini";
 import { enviarEmailDeReclamacao } from "@/lib/email";
+import { montarInstrucaoDeDiasFechados } from "@/lib/diasFechadosGemini";
 import { agoraFormatadoEmSaoPaulo } from "@/lib/datas";
 import { processarMensagemDeReserva } from "@/lib/reservas";
 import { processarMensagemDeLead } from "@/lib/leads";
@@ -253,7 +254,7 @@ export async function responderComGemini(
   const { data: config, error: erroAoBuscarConfig } = await admin
     .from("chatbot_account_settings")
     .select(
-      "tom_de_voz, guardrails, base_conhecimento, palavra_chave_reserva, reserva_habilitada, busca_automatica_habilitada, cardapio_receitas_habilitado, cardapio_receitas_texto"
+      "tom_de_voz, guardrails, base_conhecimento, palavra_chave_reserva, reserva_habilitada, reserva_modo, reserva_dias_fechados, reserva_horarios, reserva_datas_bloqueadas, busca_automatica_habilitada, cardapio_receitas_habilitado, cardapio_receitas_texto"
     )
     .eq("account_id", conta.id)
     .maybeSingle();
@@ -346,9 +347,18 @@ export async function responderComGemini(
   // abertos" num domingo em que o horário é diferente (caso Stop Bike). Vale pra todas as contas.
   const instrucaoSobreHorario = montarInstrucaoSobreDiaEHora(new Date());
 
+  // Nunca pode derrubar a resposta ao cliente: qualquer falha aqui só tira essa instrução extra.
+  let instrucaoSobreDiasFechados = "";
+  try {
+    instrucaoSobreDiasFechados = montarInstrucaoDeDiasFechados(config, new Date());
+  } catch (e) {
+    console.error("Falha ao montar calendário de fechamentos:", e);
+  }
+
   const promptDoSistema = [
     promptBaseDoSistema,
     instrucaoSobreHorario,
+    instrucaoSobreDiasFechados,
     instrucaoSobreReserva,
     instrucaoSobreContinuidade,
     instrucaoSobreLinks,
