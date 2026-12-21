@@ -429,6 +429,12 @@ export default async function ContasPage({
           >
             Ver reservas
           </Link>
+          <Link
+            href="/contas/agentes"
+            className="rounded-xl border border-white/10 bg-white/[0.04] px-4 py-2 text-sm text-neutral-300 transition hover:bg-white/[0.08]"
+          >
+            Agentes
+          </Link>
           <BotaoAtualizar />
           <BotaoSair />
         </div>
