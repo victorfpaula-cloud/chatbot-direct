@@ -29,6 +29,13 @@ function formatarDataHora(iso: string): string {
 // Só a tela do Victor tem link pra cá (/reservas/page.tsx) — nenhum funcionário chega nessa
 // página nem vendo a URL na mão, porque ela não está na lista de rotas que aceitam sessão de
 // funcionário (ver src/middleware.ts: cai no ramo que exige a sessão normal do Supabase Auth).
+const ROTULO_DA_ACAO: Record<string, string> = {
+  excluido: "Excluído",
+  criado: "Criado",
+  "presença confirmada": "Chegou",
+  "presença desfeita": "Chegada desfeita",
+};
+
 export default async function LogDeReservasPage({
   searchParams,
 }: {
@@ -102,7 +109,7 @@ export default async function LogDeReservasPage({
                     : "border-amber-900 bg-amber-950 text-amber-300"
                 }`}
               >
-                {linha.acao === "excluido" ? "Excluído" : "Editado"}
+                {ROTULO_DA_ACAO[linha.acao] ?? "Editado"}
               </span>
             </div>
             <p className="mt-1 text-neutral-300">{linha.detalhe}</p>

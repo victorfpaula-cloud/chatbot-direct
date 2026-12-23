@@ -19,7 +19,7 @@ describe("montarInstrucaoDeDiasFechados", () => {
     expect(montarInstrucaoDeDiasFechados({ reserva_habilitada: true, reserva_modo: "horario", reserva_horarios: h }, agora)).toContain("domingo");
   });
   it("vazio sem reserva ou sem fechamentos", () => {
-    expect(montarInstrucaoDeDiasFechados({ reserva_habilitada: false, reserva_dias_fechados: [0] }, agora)).toBe("");
+    expect(montarInstrucaoDeDiasFechados({ reserva_habilitada: false }, agora)).toBe("");
     expect(montarInstrucaoDeDiasFechados({ reserva_habilitada: true, reserva_modo: "periodo" }, agora)).toBe("");
     expect(montarInstrucaoDeDiasFechados(null, agora)).toBe("");
   });

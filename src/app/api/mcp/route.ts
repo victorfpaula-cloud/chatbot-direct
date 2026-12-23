@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { criarClienteAdmin } from "@/lib/supabase/admin";
 import { validarChave } from "@/lib/agente/chaves";
-import { FERRAMENTAS } from "@/lib/agente/ferramentas";
+import { FERRAMENTAS, resumirArgumentos } from "@/lib/agente/ferramentas";
 
 // MCP "Muse" do Chatbot Direct: JSON-RPC sobre HTTP (stateless). Chave de acesso em
 // Authorization: Bearer cd_... (ou x-api-key). Chave "leitura" só enxerga as ferramentas de
@@ -58,7 +58,7 @@ async function tratar(msg: any, chave: Chave) {
       }
       // Histórico (aba "Acesso para agentes"): só chamadas que mudam dados, e erros.
       if (f.escrita || !okExec) {
-        const resumo = JSON.stringify(args).slice(0, 300);
+        const resumo = resumirArgumentos(args);
         await admin.from("chatbot_agent_log").insert({ key_id: chave.id, chave_nome: chave.nome, ferramenta: f.name, resumo, ok: okExec });
       }
       return { jsonrpc: "2.0", id, result: { content: [{ type: "text", text: texto.slice(0, 200_000) }], isError: !okExec } };

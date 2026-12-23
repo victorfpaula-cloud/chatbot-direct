@@ -422,7 +422,7 @@ async function continuarFluxoDeAlteracao(
  * banco) — nunca deixa esse ajuste quebrar o fluxo de reserva se falhar por qualquer motivo (é só
  * um contador pra tela de estatísticas, não afeta a reserva em si).
  */
-async function ajustarTotalAcumulado(
+export async function ajustarTotalAcumulado(
   admin: Admin,
   accountId: string,
   deltaReservas: number,

@@ -1,6 +1,7 @@
 import { createServerClient } from "@supabase/ssr";
 import type { NextRequest } from "next/server";
 import type { criarClienteAdmin } from "@/lib/supabase/admin";
+import { verificarSessaoAdmin } from "@/lib/sessaoAdmin";
 import { NOME_DO_COOKIE_DE_SESSAO } from "@/lib/funcionarios-cookie";
 
 // Quem pode editar/excluir uma reserva em /reservas: o Victor (sessão normal, Supabase Auth) ou
@@ -36,15 +37,10 @@ export async function resolverAutorDaAcao(
       },
     });
 
-    // getSession() em vez de getUser() — mesmo motivo do middleware.ts: confere a sessão
-    // localmente (sem round-trip de rede a cada editar/excluir/busca sob demanda), só chamando o
-    // Supabase quando o token realmente precisa renovar.
-    const {
-      data: { session },
-    } = await supabase.auth.getSession();
-
-    if (session?.user) {
-      return { tipo: "admin", autor: session.user.email ?? "Victor" };
+    // Confere a assinatura do token e se a pessoa é admin (ver sessaoAdmin.ts).
+    const sessaoAdmin = await verificarSessaoAdmin(supabase);
+    if (sessaoAdmin.tipo === "admin") {
+      return { tipo: "admin", autor: sessaoAdmin.email ?? "Victor" };
     }
   }
 

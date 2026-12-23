@@ -1,7 +1,12 @@
 import crypto from "node:crypto";
 import { criarClienteAdmin } from "@/lib/supabase/admin";
+import { dividirMensagemLonga } from "@/lib/dividirMensagem";
 
 const GRAPH_API_VERSION = "v21.0";
+
+// Sem limite de tempo, uma lentidão da Meta segurava a função inteira até a Vercel derrubar.
+const TEMPO_LIMITE_DE_ENVIO_MS = 20_000;
+const TEMPO_LIMITE_DE_CONSULTA_MS = 8_000;
 
 /**
  * Confere a assinatura X-Hub-Signature-256 que a Meta manda em todo webhook, calculada em cima
@@ -37,6 +42,17 @@ export async function enviarMensagemDirect(
   igsidDoCliente: string,
   texto: string
 ): Promise<void> {
+  // Acima de 1.000 caracteres a Meta recusa a mensagem: manda em partes, na ordem.
+  for (const parte of dividirMensagemLonga(texto)) {
+    await enviarUmaMensagemDirect(tokenDaConta, igsidDoCliente, parte);
+  }
+}
+
+async function enviarUmaMensagemDirect(
+  tokenDaConta: string,
+  igsidDoCliente: string,
+  texto: string
+): Promise<void> {
   const resposta = await fetch(
     `https://graph.facebook.com/${GRAPH_API_VERSION}/me/messages?access_token=${encodeURIComponent(
       tokenDaConta
@@ -49,6 +65,7 @@ export async function enviarMensagemDirect(
         message: { text: texto },
       }),
       cache: "no-store",
+      signal: AbortSignal.timeout(TEMPO_LIMITE_DE_ENVIO_MS),
     }
   );
 
@@ -133,6 +150,7 @@ export async function enviarMensagemComBotoes(
         },
       }),
       cache: "no-store",
+      signal: AbortSignal.timeout(TEMPO_LIMITE_DE_ENVIO_MS),
     }
   );
 
@@ -155,7 +173,7 @@ async function tentarBuscarPerfilDoCliente(
       `https://graph.facebook.com/${GRAPH_API_VERSION}/${instagramScopedId}?fields=name,username&access_token=${encodeURIComponent(
         tokenDaConta
       )}`,
-      { cache: "no-store" }
+      { cache: "no-store", signal: AbortSignal.timeout(TEMPO_LIMITE_DE_CONSULTA_MS) }
     );
 
     if (!resposta.ok) {
@@ -224,7 +242,7 @@ export async function buscarFotoDePerfilPorUsername(
       `https://graph.facebook.com/${GRAPH_API_VERSION}/${instagramUserId}?fields=business_discovery.username(${encodeURIComponent(
         username
       )}){profile_picture_url}&access_token=${encodeURIComponent(tokenDaConta)}`,
-      { cache: "no-store" }
+      { cache: "no-store", signal: AbortSignal.timeout(TEMPO_LIMITE_DE_CONSULTA_MS) }
     );
 
     if (!resposta.ok) return null;
@@ -256,7 +274,7 @@ export async function buscarFotoDePerfilDaConta(
       `https://graph.facebook.com/${GRAPH_API_VERSION}/${instagramUserId}?fields=profile_picture_url&access_token=${encodeURIComponent(
         tokenDaConta
       )}`,
-      { cache: "no-store" }
+      { cache: "no-store", signal: AbortSignal.timeout(TEMPO_LIMITE_DE_CONSULTA_MS) }
     );
 
     if (!resposta.ok) return null;
@@ -270,8 +288,8 @@ export async function buscarFotoDePerfilDaConta(
 }
 
 /**
- * Busca a foto de perfil de um CLIENTE (mesmo endpoint/campo de `buscarFotoDePerfilDaConta`, só
- * que pelo `instagram_scoped_id` da conversa em vez do ID da própria conta) — usada só na tela
+ * Busca a foto de perfil de um CLIENTE (pelo `instagram_scoped_id` da conversa; nesse
+ * endpoint o campo se chama `profile_pic`, diferente do `profile_picture_url` da própria conta) — usada só na tela
  * "Reservas de hoje" pra mostrar a foto de verdade em vez da bolinha genérica, já que ali é sempre
  * um número pequeno de reservas por dia. De propósito NUNCA é guardada no banco: é buscada de novo
  * a cada abertura da tela, igual `buscarFotoDePerfilDaConta`. IDs sintéticos (reservas antigas
@@ -283,10 +301,10 @@ export async function buscarFotoDePerfilDoCliente(
 ): Promise<string | null> {
   try {
     const resposta = await fetch(
-      `https://graph.facebook.com/${GRAPH_API_VERSION}/${instagramScopedId}?fields=profile_picture_url&access_token=${encodeURIComponent(
+      `https://graph.facebook.com/${GRAPH_API_VERSION}/${instagramScopedId}?fields=profile_pic&access_token=${encodeURIComponent(
         tokenDaConta
       )}`,
-      { cache: "no-store" }
+      { cache: "no-store", signal: AbortSignal.timeout(TEMPO_LIMITE_DE_CONSULTA_MS) }
     );
 
     if (!resposta.ok) {
@@ -303,7 +321,7 @@ export async function buscarFotoDePerfilDoCliente(
     }
 
     const dados = await resposta.json();
-    return typeof dados?.profile_picture_url === "string" ? dados.profile_picture_url : null;
+    return typeof dados?.profile_pic === "string" ? dados.profile_pic : null;
   } catch (erro) {
     console.error(`Falha ao buscar foto de perfil do cliente para IGSID ${instagramScopedId}:`, erro);
     return null;

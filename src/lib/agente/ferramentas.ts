@@ -1,5 +1,7 @@
 import type { criarClienteAdmin } from "@/lib/supabase/admin";
 import { gerarHashDeSenha } from "@/lib/funcionarios";
+import { ajustarTotalAcumulado, buscarConfig, sincronizarComPlanilha } from "@/lib/reservas";
+import { notificarNovaReserva } from "@/lib/notificacoesAdmin";
 
 type Admin = ReturnType<typeof criarClienteAdmin>;
 type Args = Record<string, any>;
@@ -195,6 +197,19 @@ export const FERRAMENTAS: Ferramenta[] = [
         cliente_nome: String(p.cliente_nome).trim(), whatsapp: p.whatsapp ? String(p.whatsapp) : null,
         instagram_scoped_id: `manual:${crypto.randomUUID()}`, confirmado_em: new Date().toISOString(),
       }).select().single()) as Args;
+      // Mesmos efeitos de uma reserva feita pelo bot: total acumulado, aviso da equipe e planilha.
+      // A reserva já está salva: uma falha aqui não pode virar "erro" (o agente criaria de novo).
+      try {
+        const dataBR = String(r.data_reserva).split("-").reverse().join("/");
+        await ajustarTotalAcumulado(a, r.account_id, 1, q);
+        await notificarNovaReserva(a, r.account_id, r.cliente_nome, dataBR);
+        const { data: config } = await buscarConfig(a, r.account_id);
+        await sincronizarComPlanilha(a, config, r.id, {
+          nome: r.cliente_nome, username: null, quantidade_pessoas: q, whatsapp: r.whatsapp, data_reserva_br: dataBR, periodo: r.periodo,
+        });
+      } catch (erro) {
+        console.error("Reserva do agente salva, mas falhou um efeito posterior:", erro);
+      }
       await logDeReserva(a, r, "criado", `Reserva criada pelo Muse — ${r.data_reserva}, ${r.periodo}, ${r.quantidade_pessoas} pessoa(s)`);
       return r;
     } },
@@ -218,7 +233,7 @@ export const FERRAMENTAS: Ferramenta[] = [
     executar: async (a, p) => {
       const r = await buscarReserva(a, p.id);
       ok(await a.from("chatbot_reservations").update({ presenca_confirmada: !r.presenca_confirmada }).eq("id", p.id));
-      await logDeReserva(a, r, "presenca", `Presença ${!r.presenca_confirmada ? "confirmada" : "desmarcada"} pelo Muse`);
+      await logDeReserva(a, r, r.presenca_confirmada ? "presença desfeita" : "presença confirmada", `Presença ${!r.presenca_confirmada ? "confirmada" : "desmarcada"} pelo Muse`);
       return { presenca_confirmada: !r.presenca_confirmada };
     } },
   { name: "excluir_reserva", escrita: true, description: "Exclui uma reserva (uma cópia fica sempre guardada em chatbot_reservas_arquivo).",
@@ -249,3 +264,8 @@ export const FERRAMENTAS: Ferramenta[] = [
     inputSchema: obj({ account_id: uuid, cliente_instagram_scoped_id: { type: "string" } }, ["account_id", "cliente_instagram_scoped_id"]),
     executar: async (a, p) => { ok(await a.from("chatbot_direct_pausas").delete().eq("account_id", p.account_id).eq("cliente_instagram_scoped_id", p.cliente_instagram_scoped_id)); return { retomado: true }; } },
 ];
+
+/** Texto curto dos argumentos pro histórico da tela de agentes — nunca grava senha. */
+export function resumirArgumentos(args: unknown): string {
+  return (JSON.stringify(args ?? {}, (chave, valor) => (/senha|token|password/i.test(chave) ? "***" : valor)) ?? "").slice(0, 300);
+}

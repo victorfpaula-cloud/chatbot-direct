@@ -1,6 +1,7 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 import { criarClienteAdmin } from "@/lib/supabase/admin";
+import { verificarSessaoAdmin } from "@/lib/sessaoAdmin";
 import {
   NOME_DO_COOKIE_DE_SESSAO,
   NOME_DO_COOKIE_DE_VERIFICACAO,
@@ -49,13 +50,8 @@ import {
  * `NEXT_PUBLIC_SUPABASE_ANON_KEY` — evita derrubar o site inteiro por um esquecimento de
  * variável de ambiente; ainda assim registra um erro no log pra não passar despercebido.
  *
- * Usa `getSession()` em vez de `getUser()` de propósito: `getUser()` sempre faz uma chamada de
- * rede pro servidor do Supabase confirmar a sessão, em TODA navegação — com pouquíssima gente
- * usando o site (só o Victor e alguns funcionários de restaurante), esse round-trip extra em
- * cada clique só deixa tudo mais lento sem ganho real de segurança. `getSession()` confere a
- * validade da sessão localmente (o token já vem assinado pelo Supabase) e só faz uma chamada de
- * rede quando o token precisa renovar (por padrão, a cada 1h) — na prática vira "confere de
- * verdade umas poucas vezes por dia" em vez de "toda hora".
+ * A sessão do Victor é conferida por `verificarSessaoAdmin` (src/lib/sessaoAdmin.ts), que valida a
+ * assinatura do token. Nunca trocar por `getSession()`: ele só lê o cookie, sem conferir nada.
  */
 // Domínio próprio comprado só pra reserva externa (/r/[slug]) — automesa.com.br/unico é a MESMA
 // página que /r/unico no domínio de sempre, só com uma URL mais bonita pro cliente final ler no
@@ -165,11 +161,9 @@ export async function middleware(request: NextRequest) {
     },
   });
 
-  const {
-    data: { session },
-  } = await supabase.auth.getSession();
+  const sessaoAdmin = await verificarSessaoAdmin(supabase);
 
-  if (session?.user) {
+  if (sessaoAdmin.tipo === "admin") {
     return response;
   }
 
@@ -315,6 +309,7 @@ export async function middleware(request: NextRequest) {
 
   const destino = request.nextUrl.clone();
   destino.pathname = "/login";
+  if (sessaoAdmin.tipo === "sem_acesso") destino.searchParams.set("semacesso", "1");
   return NextResponse.redirect(destino);
 }
 

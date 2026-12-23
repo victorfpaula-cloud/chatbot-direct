@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { criarClienteNavegador } from "@/lib/supabase/client";
 
@@ -10,6 +10,12 @@ export default function LoginPage() {
   const [senha, setSenha] = useState("");
   const [erro, setErro] = useState<string | null>(null);
   const [enviando, setEnviando] = useState(false);
+
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).has("semacesso")) {
+      setErro("Esse usuário não tem acesso a este painel.");
+    }
+  }, []);
 
   async function entrar(evento: FormEvent) {
     evento.preventDefault();

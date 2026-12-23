@@ -25,14 +25,17 @@ function br(iso: string): string {
  * Calendário oficial de fechamentos, vindo dos campos da tela de Reserva (dias da semana fechados
  * e datas bloqueadas). Vale MAIS que a base de conhecimento: assim o bot nunca diz "estamos
  * abertos" num dia marcado como fechado, mesmo que a base de texto não cite aquele dia.
- * Só entra quando a conta usa Reserva (senão os campos podem estar esquecidos). Vazio = nada.
+ * Datas bloqueadas e dias marcados à mão valem pra toda conta (ex: Dona Baunilha, que não usa
+ * Reserva). Já os horários por dia só valem com Reserva ligada: eles vêm com um padrão que muita
+ * conta nunca revisou. Vazio = nada.
  */
 export function montarInstrucaoDeDiasFechados(config: Config | null | undefined, agora: Date): string {
-  if (!config?.reserva_habilitada) return "";
+  if (!config) return "";
+  const usaReserva = Boolean(config.reserva_habilitada);
 
   let semana: number[] = [];
   if (config.reserva_modo === "horario") {
-    if (Array.isArray(config.reserva_horarios) && config.reserva_horarios.length > 0) {
+    if (usaReserva && Array.isArray(config.reserva_horarios) && config.reserva_horarios.length > 0) {
       semana = [0, 1, 2, 3, 4, 5, 6].filter((d) => !config.reserva_horarios!.some((h) => h.dia === d && h.ativo));
     }
   } else if (Array.isArray(config.reserva_dias_fechados)) {
@@ -46,9 +49,9 @@ export function montarInstrucaoDeDiasFechados(config: Config | null | undefined,
 
   if (semana.length === 0 && datas.length === 0) return "";
 
-  const linhas = ["CALENDÁRIO OFICIAL DE FECHAMENTOS (tem prioridade sobre a base de conhecimento; em caso de conflito, siga este):"];
+  const linhas = ["CALENDÁRIO OFICIAL DE FECHAMENTOS (tem prioridade sobre a base de conhecimento; em caso de conflito, siga este, inclusive se a base disser 'todos os dias' ou 'inclusive feriados'):"];
   if (semana.length) linhas.push(`- Fechado SEMPRE em: ${semana.map((d) => NOMES[d]).join(", ")}.`);
   if (datas.length) linhas.push(`- Fechado nas datas: ${datas.map(br).join("; ")}.`);
-  linhas.push("Se a pessoa perguntar de um desses dias (ou de hoje/amanhã caindo nele), diga claramente que não abrimos nesse dia e não aceitamos reserva. Nunca diga que está aberto num dia desta lista.");
+  linhas.push(`Se a pessoa perguntar de um desses dias (ou de hoje/amanhã caindo nele), diga claramente que não abrimos nesse dia${usaReserva ? " e não aceitamos reserva" : ""}. Nunca diga que está aberto num dia desta lista.`);
   return linhas.join("\n");
 }

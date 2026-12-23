@@ -4,6 +4,14 @@
 // em código, só ajustando essa variável na Vercel.
 const GEMINI_MODEL = process.env.GEMINI_MODEL || "gemini-2.0-flash";
 
+// Prazo TOTAL (as duas tentativas somadas), dentro dos 60s do webhook. A 1ª tentativa pode usar o
+// prazo inteiro: resposta lenta (há casos de 20 a 28s) continua chegando. Só tenta de novo se a
+// falha foi rápida e ainda sobra tempo útil.
+const TENTATIVAS_DE_RESPOSTA = 2;
+const PRAZO_TOTAL_DE_RESPOSTA_MS = 38_000;
+const TEMPO_MINIMO_PRA_TENTAR_DE_NOVO_MS = 12_000;
+const TEMPO_LIMITE_DE_CLASSIFICACAO_MS = 8_000;
+
 export type TrocaAnterior = { mensagemDoCliente: string; respostaEnviada: string };
 
 /**
@@ -33,28 +41,45 @@ export async function gerarRespostaComGemini(
     { role: "user", parts: [{ text: mensagemDoCliente }] },
   ];
 
-  const resposta = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${apiKey}`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        system_instruction: { parts: [{ text: promptDoSistema }] },
-        contents,
-      }),
-      cache: "no-store",
-    }
-  );
+  const corpo = JSON.stringify({
+    system_instruction: { parts: [{ text: promptDoSistema }] },
+    contents,
+  });
 
-  if (!resposta.ok) {
-    const corpoErro = await resposta.text().catch(() => "");
-    console.error(`Falha ao chamar o Gemini (status ${resposta.status}):`, corpoErro);
-    return null;
+  // Falha passageira (lentidão, limite de uso, erro 5xx, resposta vazia) ganha UMA nova tentativa;
+  // antes o cliente ficava sem resposta. Erro definitivo (chave/pedido inválido) não repete.
+  const prazo = Date.now() + PRAZO_TOTAL_DE_RESPOSTA_MS;
+  for (let tentativa = 1; tentativa <= TENTATIVAS_DE_RESPOSTA; tentativa++) {
+    try {
+      const resposta = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${apiKey}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: corpo,
+          cache: "no-store",
+          signal: AbortSignal.timeout(Math.max(1, prazo - Date.now())),
+        }
+      );
+
+      if (resposta.ok) {
+        const dados = await resposta.json();
+        const texto = dados?.candidates?.[0]?.content?.parts?.[0]?.text;
+        if (typeof texto === "string" && texto.trim()) return texto.trim();
+        console.error(`Gemini respondeu vazio (tentativa ${tentativa}):`, dados?.candidates?.[0]?.finishReason);
+      } else {
+        const corpoErro = await resposta.text().catch(() => "");
+        console.error(`Falha ao chamar o Gemini (status ${resposta.status}, tentativa ${tentativa}):`, corpoErro);
+        if (resposta.status !== 429 && resposta.status < 500) return null;
+      }
+    } catch (erro) {
+      console.error(`Falha ao chamar o Gemini (tentativa ${tentativa}):`, erro instanceof Error ? erro.name : "erro");
+    }
+    if (prazo - Date.now() < TEMPO_MINIMO_PRA_TENTAR_DE_NOVO_MS) return null;
+    if (tentativa < TENTATIVAS_DE_RESPOSTA) await new Promise((resolve) => setTimeout(resolve, 800));
   }
 
-  const dados = await resposta.json();
-  const texto = dados?.candidates?.[0]?.content?.parts?.[0]?.text;
-  return typeof texto === "string" ? texto.trim() : null;
+  return null;
 }
 
 /**
@@ -90,6 +115,7 @@ export async function detectarReclamacao(mensagemDoCliente: string): Promise<boo
           contents: [{ role: "user", parts: [{ text: mensagemDoCliente }] }],
         }),
         cache: "no-store",
+        signal: AbortSignal.timeout(TEMPO_LIMITE_DE_CLASSIFICACAO_MS),
       }
     );
 
