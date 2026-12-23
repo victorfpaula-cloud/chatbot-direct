@@ -32,6 +32,7 @@ function formatarDataHora(iso: string): string {
 const ROTULO_DA_ACAO: Record<string, string> = {
   excluido: "Excluído",
   criado: "Criado",
+  restaurado: "Restaurado",
   "presença confirmada": "Chegou",
   "presença desfeita": "Chegada desfeita",
 };

@@ -11,8 +11,15 @@ export const maxDuration = 60;
 
 const VERSOES = ["2025-06-18", "2025-03-26", "2024-11-05"];
 const INSTRUCOES =
-  "Chatbot Direct (bots de Instagram Direct dos restaurantes). Comece por listar_contas. " +
-  "atualizar_configuracoes altera só os campos enviados. Não existe ferramenta para excluir conta.";
+  "Chatbot Direct / AutoMesa (bots de Instagram Direct e reservas dos restaurantes). Você tem acesso livre a tudo, " +
+  "exceto excluir conta, que não existe aqui. Comece por resumo_geral ou listar_contas. " +
+  "Fechamentos: marque reserva_dias_fechados (dias da semana) e reserva_datas_bloqueadas (datas); o bot passa a dizer que está fechado, " +
+  "acima da base de conhecimento, em qualquer conta, mesmo sem Reserva ligada. Horário especial por data ainda não existe: escreva na base de conhecimento. " +
+  "As datas de fim de ano já estão configuradas conta por conta: só mude se o administrador pedir. " +
+  "Antes de criar ou mudar reserva, confira ver_vagas: criar_reserva não barra lotação. Ela já avisa a equipe, soma no total e vai para a planilha. " +
+  "Reserva excluída por engano volta com restaurar_reserva. atualizar_configuracoes altera só os campos enviados e devolve os valores anteriores. " +
+  "Para melhorar a base de conhecimento, veja listar_atendimentos e procure respostas do tipo 'não tenho essa informação'. " +
+  "O bot divide sozinho respostas longas. Áudio, foto e story ainda ficam sem resposta.";
 
 type Chave = { id: string; nome: string; escopo: "leitura" | "total" };
 
@@ -30,7 +37,7 @@ async function tratar(msg: any, chave: Chave) {
       return { jsonrpc: "2.0", id, result: {
         protocolVersion: VERSOES.includes(pedida) ? pedida : VERSOES[0],
         capabilities: { tools: { listChanged: false } },
-        serverInfo: { name: "chatbot-direct", version: "1.0.0" },
+        serverInfo: { name: "chatbot-direct", version: "1.1.0" },
         instructions: INSTRUCOES,
       } };
     }
@@ -54,7 +61,7 @@ async function tratar(msg: any, chave: Chave) {
         texto = JSON.stringify(await f.executar(admin, args), null, 2);
       } catch (e) {
         okExec = false;
-        texto = `Erro: ${e instanceof Error ? e.message : String(e)}`;
+        texto = `Erro: ${e instanceof Error ? e.message : (e as { message?: string } | null)?.message ?? String(e)}`;
       }
       // Histórico (aba "Acesso para agentes"): só chamadas que mudam dados, e erros.
       if (f.escrita || !okExec) {

@@ -1,6 +1,15 @@
 import type { criarClienteAdmin } from "@/lib/supabase/admin";
 import { gerarHashDeSenha } from "@/lib/funcionarios";
-import { ajustarTotalAcumulado, buscarConfig, sincronizarComPlanilha } from "@/lib/reservas";
+import {
+  ajustarTotalAcumulado, agoraEmSaoPaulo, buscarConfig, diaDaSemanaFechado, estaBloqueada, limiteMaximoDoPeriodo,
+  paraISO, periodosHabilitadosDaConta, sincronizarComPlanilha, somaPessoasReservadas,
+} from "@/lib/reservas";
+import { carregarCardapioDaConta } from "@/lib/cardapio";
+import { executarAcaoCardapio } from "@/lib/cardapioAcoes";
+import { montarRelatorio } from "@/lib/relatorioSemanal";
+import { enviarRelatorioSemanal } from "@/lib/email";
+import { ultimosDiasEmSaoPauloISO } from "@/lib/datas";
+import { normalizarSlug } from "@/lib/slug";
 import { notificarNovaReserva } from "@/lib/notificacoesAdmin";
 
 type Admin = ReturnType<typeof criarClienteAdmin>;
@@ -64,6 +73,9 @@ export function validarCampos(campos: unknown): { ok: true; dados: Args } | { ok
     } else if (typeof v !== T[tipo]) {
       return { ok: false, erro: `${k} deve ser ${T[tipo] === "string" ? "texto" : T[tipo] === "boolean" ? "verdadeiro/falso" : "número"}.` };
     }
+    if (k === "reserva_dias_fechados" && !(Array.isArray(v) && v.every((d) => Number.isInteger(d) && d >= 0 && d <= 6))) {
+      return { ok: false, erro: "reserva_dias_fechados deve ser uma lista de números de 0 (domingo) a 6 (sábado)." };
+    }
     dados[k] = v;
   }
   if (Object.keys(dados).length === 0) return { ok: false, erro: "Nenhum campo informado." };
@@ -93,6 +105,42 @@ async function buscarReserva(admin: Admin, id: string) {
     .eq("id", id).maybeSingle();
   if (!data) throw new Error("Reserva não encontrada.");
   return data;
+}
+
+const dataISO = (v: unknown, nome: string) => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(v))) throw new Error(`${nome} deve ser AAAA-MM-DD.`);
+  return String(v);
+};
+const periodoDoRelatorio = (v: unknown) => ([7, 15, 30].includes(Number(v)) ? Number(v) : 30);
+
+/** Ações do módulo Cardápio aceitas em acao_cardapio (as mesmas do painel). */
+export const ACOES_DO_CARDAPIO: Record<string, string> = {
+  habilitar: "habilitar (1 ou 0)",
+  conta_salvar: "nome_exibicao, tagline, cor_destaque (#RRGGBB) — envie os três, sobrescreve todos",
+  categoria_criar: "nome, descricao, layout (lista, lista_elegante, duas_colunas, grade)",
+  categoria_excluir: "categoria_id (apaga também os produtos dela)",
+  categoria_layout: "categoria_id, layout",
+  categoria_dropdown: "categoria_id, dropdown (1 ou 0)",
+  produto_criar: "categoria_id, nome, descricao, preco (ex: 48,90), foto_url (https), tags (lista)",
+  produto_disponivel: "produto_id, disponivel (1 ou 0)",
+  produto_excluir: "produto_id",
+  destaque_criar: "produto_id, tipo (promo ou destaque), prazo (1d, 2d, 7d, 30d), preco_promocional",
+  destaque_remover: "destaque_id",
+  adicional_grupo_salvar: "nome, escopo (categoria ou produtos), categoria_id ou produto_ids (lista), grupo_id (só para editar)",
+  adicional_grupo_excluir: "grupo_id",
+  adicional_item_criar: "grupo_id, nome, preco",
+  adicional_item_disponivel: "adicional_id, disponivel (1 ou 0)",
+  adicional_item_excluir: "adicional_id",
+  senha_dono: "senha (6+ caracteres)",
+};
+
+export function paraFormData(dados: Args): FormData {
+  const f = new FormData();
+  for (const [k, v] of Object.entries(dados ?? {})) {
+    if (v === null || v === undefined) continue;
+    for (const item of Array.isArray(v) ? v : [v]) f.append(k, typeof item === "boolean" ? (item ? "1" : "0") : String(item));
+  }
+  return f;
 }
 
 export const FERRAMENTAS: Ferramenta[] = [
@@ -149,6 +197,81 @@ export const FERRAMENTAS: Ferramenta[] = [
       return ok(await q);
     } },
 
+  { name: "resumo_geral", escrita: false, description: "Visão rápida de todas as contas: ativa/pausada, serviços ligados, dias e datas fechados, atendimentos, erros e mensagens sem resposta nas últimas 24h, reservas de hoje. Bom ponto de partida para achar problemas.",
+    inputSchema: obj({}),
+    executar: async (a) => {
+      const hoje = paraISO(agoraEmSaoPaulo());
+      const desde = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+      const contas = ok(await a.from("chatbot_accounts").select("id, page_name, instagram_username, active").order("created_at")) as Args[];
+      return Promise.all(contas.map(async (c) => {
+        const contar = (filtro: (q: any) => any) => filtro(a.from("chatbot_atendimentos").select("id", { count: "exact", head: true }).eq("account_id", c.id).gte("criado_em", desde));
+        const [cfg, total, erros, semResposta, reservas] = await Promise.all([
+          a.from("chatbot_account_settings").select("chatbot_direct_habilitado, reserva_habilitada, reserva_pausa_ativa, agendamento_habilitado, leads_habilitado, reserva_modo, reserva_dias_fechados, reserva_datas_bloqueadas").eq("account_id", c.id).maybeSingle(),
+          contar((q) => q), contar((q) => q.eq("status", "erro")), contar((q) => q.eq("status", "sem_resposta")),
+          a.from("chatbot_reservations").select("quantidade_pessoas").eq("account_id", c.id).eq("data_reserva", hoje),
+        ]);
+        const falha = [cfg, total, erros, semResposta, reservas].find((r) => r.error);
+        if (falha) throw new Error(falha.error.message);
+        const linhas = (reservas.data ?? []) as Args[];
+        return { ...c, configuracoes: cfg.data, ultimas_24h: { atendimentos: total.count, erros: erros.count, sem_resposta: semResposta.count },
+          reservas_hoje: { quantidade: linhas.length, pessoas: linhas.reduce((n, r) => n + (r.quantidade_pessoas ?? 0), 0) } };
+      }));
+    } },
+  { name: "ver_vagas", escrita: false, description: "Lotação de uma data: pessoas já reservadas, limite e vagas, e se o dia está fechado. Use antes de criar ou mudar uma reserva.",
+    inputSchema: obj({ account_id: uuid, data: { type: "string", description: "AAAA-MM-DD" } }, ["account_id", "data"]),
+    executar: async (a, p) => {
+      const data = dataISO(p.data, "data");
+      const { data: config, error } = await buscarConfig(a, p.account_id);
+      if (error) throw new Error(error.message);
+      if (!config) throw new Error("Conta sem configurações.");
+      const livre = config.reserva_modo === "horario";
+      const semana = new Date(`${data}T12:00:00Z`).getUTCDay();
+      const janelas = Array.isArray(config.reserva_horarios) ? (config.reserva_horarios as Args[]) : [];
+      const fechado = estaBloqueada(data, config.reserva_datas_bloqueadas) ||
+        (livre ? !janelas.some((h) => h.dia === semana && h.ativo) : diaDaSemanaFechado(config.reserva_dias_fechados, data));
+      const periodos: (string | null)[] = livre ? [null] : periodosHabilitadosDaConta(config);
+      const lotacao = await Promise.all(periodos.map(async (periodo) => {
+        const reservadas = await somaPessoasReservadas(a, p.account_id, data, periodo);
+        const maximo = limiteMaximoDoPeriodo(config, periodo ?? undefined) ?? null;
+        return { periodo: periodo ?? "dia inteiro", reservadas, limite: maximo, vagas: maximo === null ? null : Math.max(0, maximo - reservadas) };
+      }));
+      return { data, fechado, reservas_ligadas: Boolean(config.reserva_habilitada), reservas_em_pausa: Boolean(config.reserva_pausa_ativa), lotacao };
+    } },
+  { name: "ver_relatorio", escrita: false, description: "Relatório da conta (o mesmo enviado por e-mail) dos últimos 7, 15 ou 30 dias.",
+    inputSchema: obj({ account_id: uuid, dias: { type: "number", enum: [7, 15, 30] } }, ["account_id"]),
+    executar: async (a, p) => montarRelatorio(a, p.account_id, ultimosDiasEmSaoPauloISO(periodoDoRelatorio(p.dias))) },
+  { name: "ver_cardapio", escrita: false, description: "Cardápio digital completo da conta: categorias, produtos, destaques e adicionais, com os ids usados em acao_cardapio.",
+    inputSchema: obj({ account_id: uuid }, ["account_id"]),
+    executar: async (_a, p) => {
+      const cardapio = await carregarCardapioDaConta(p.account_id);
+      // O hash da senha do dono nunca sai daqui.
+      return JSON.parse(JSON.stringify(cardapio, (k, v) => (/senha/i.test(k) ? undefined : v)));
+    } },
+  { name: "listar_conversas_pausadas", escrita: false, description: "Conversas do Direct em que um humano assumiu. A pausa vale 24h a partir de pausado_em; depois o bot volta sozinho.",
+    inputSchema: obj({ account_id: uuid, limite: limite(100) }),
+    executar: async (a, p) => {
+      let q = a.from("chatbot_direct_pausas").select("account_id, cliente_instagram_scoped_id, pausado_em")
+        .gte("pausado_em", new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString()).order("pausado_em", { ascending: false }).limit(lim(p.limite, 100));
+      if (p.account_id) q = q.eq("account_id", p.account_id);
+      return ok(await q);
+    } },
+  { name: "listar_agendamentos", escrita: false, description: "Agendamentos com hora marcada (módulo Agendamento), por intervalo de datas (AAAA-MM-DD).",
+    inputSchema: obj({ account_id: uuid, de: { type: "string" }, ate: { type: "string" }, limite: limite(200) }),
+    executar: async (a, p) => {
+      let q = a.from("chatbot_agendamentos").select("*").order("data_agendamento", { ascending: false }).limit(lim(p.limite, 200));
+      if (p.account_id) q = q.eq("account_id", p.account_id);
+      if (p.de) q = q.gte("data_agendamento", p.de);
+      if (p.ate) q = q.lte("data_agendamento", p.ate);
+      return ok(await q);
+    } },
+  { name: "listar_reservas_excluidas", escrita: false, description: "Reservas excluídas, guardadas no arquivo. Podem voltar com restaurar_reserva.",
+    inputSchema: obj({ account_id: uuid, limite: limite(100) }),
+    executar: async (a, p) => {
+      let q = a.from("chatbot_reservas_arquivo").select("id, account_id, dados, arquivado_em").order("arquivado_em", { ascending: false }).limit(lim(p.limite, 100));
+      if (p.account_id) q = q.eq("account_id", p.account_id);
+      return ok(await q);
+    } },
+
   // ---------- escrita ----------
   { name: "pausar_conta", escrita: true, description: "Pausa o bot da conta inteira (silêncio total no Direct).",
     inputSchema: obj({ account_id: uuid }, ["account_id"]),
@@ -157,13 +280,14 @@ export const FERRAMENTAS: Ferramenta[] = [
     inputSchema: obj({ account_id: uuid }, ["account_id"]),
     executar: async (a, p) => { ok(await a.from("chatbot_accounts").update({ active: true, updated_at: new Date().toISOString() }).eq("id", p.account_id)); return { active: true }; } },
   { name: "atualizar_configuracoes", escrita: true,
-    description: `Altera configurações da conta de forma PARCIAL (só os campos enviados; o resto fica intacto). Campos aceitos: ${CAMPOS_DE_CONFIGURACAO.join(", ")}. Horários no formato HH:MM; listas/objetos como JSON.`,
+    description: `Altera configurações da conta de forma PARCIAL (só os campos enviados; o resto fica intacto). Campos aceitos: ${CAMPOS_DE_CONFIGURACAO.join(", ")}. Horários no formato HH:MM; listas/objetos como JSON. reserva_dias_fechados: lista de 0 (domingo) a 6 (sábado). reserva_datas_bloqueadas: DD/MM/AAAA separadas por vírgula, a lista completa (sobrescreve); o bot diz que está FECHADO nessas datas, com ou sem Reserva ligada, então não use para dia lotado. A resposta traz valores_anteriores, para desfazer se precisar.`,
     inputSchema: obj({ account_id: uuid, campos: { type: "object", description: "Pares campo → novo valor." } }, ["account_id", "campos"]),
     executar: async (a, p) => {
       const v = validarCampos(p.campos);
       if (!v.ok) throw new Error(v.erro);
+      const antes = ok(await a.from("chatbot_account_settings").select("*").eq("account_id", p.account_id).maybeSingle()) as Args | null;
       ok(await a.from("chatbot_account_settings").upsert({ account_id: p.account_id, ...v.dados, updated_at: new Date().toISOString() }, { onConflict: "account_id" }));
-      return { atualizados: Object.keys(v.dados) };
+      return { atualizados: Object.keys(v.dados), valores_anteriores: Object.fromEntries(Object.keys(v.dados).map((k) => [k, antes?.[k] ?? null])) };
     } },
   { name: "criar_palavra_chave", escrita: true, description: "Cria palavra-chave com até 5 mensagens de resposta.",
     inputSchema: obj({ account_id: uuid, palavra_chave: { type: "string" }, mensagens: { type: "array", items: { type: "string" } }, pausa_entre_mensagens_ms: { type: "number" } }, ["account_id", "palavra_chave", "mensagens"]),
@@ -263,6 +387,58 @@ export const FERRAMENTAS: Ferramenta[] = [
   { name: "retomar_bot_no_cliente", escrita: true, description: "Tira a pausa do bot numa conversa específica do Direct (depois que um humano respondeu).",
     inputSchema: obj({ account_id: uuid, cliente_instagram_scoped_id: { type: "string" } }, ["account_id", "cliente_instagram_scoped_id"]),
     executar: async (a, p) => { ok(await a.from("chatbot_direct_pausas").delete().eq("account_id", p.account_id).eq("cliente_instagram_scoped_id", p.cliente_instagram_scoped_id)); return { retomado: true }; } },
+  { name: "pausar_bot_no_cliente", escrita: true, description: "Cala o bot por 24h numa conversa específica do Direct, para um humano atender.",
+    inputSchema: obj({ account_id: uuid, cliente_instagram_scoped_id: { type: "string" } }, ["account_id", "cliente_instagram_scoped_id"]),
+    executar: async (a, p) => {
+      ok(await a.from("chatbot_direct_pausas").upsert({ account_id: p.account_id, cliente_instagram_scoped_id: p.cliente_instagram_scoped_id, pausado_em: new Date().toISOString() }, { onConflict: "account_id,cliente_instagram_scoped_id" }));
+      return { pausado_por: "24h" };
+    } },
+  { name: "restaurar_reserva", escrita: true, description: "Traz de volta uma reserva excluída (id de listar_reservas_excluidas).",
+    inputSchema: obj({ id: { type: "string" } }, ["id"]),
+    executar: async (a, p) => {
+      const copia = ok(await a.from("chatbot_reservas_arquivo").select("dados").eq("id", p.id).maybeSingle()) as Args | null;
+      if (!copia) throw new Error("Reserva não encontrada no arquivo.");
+      // insert (não upsert): se ela já voltou, o banco recusa e nada é sobrescrito.
+      const r = ok(await a.from("chatbot_reservations").insert(copia.dados).select().single()) as Args;
+      await logDeReserva(a, r, "restaurado", `Reserva restaurada pelo Muse — ${r.data_reserva}, ${r.periodo}, ${r.quantidade_pessoas} pessoa(s)`);
+      return r;
+    } },
+  { name: "trocar_senha_funcionario", escrita: true, description: "Define uma senha nova (6+ caracteres) para um login de funcionário.",
+    inputSchema: obj({ id: { type: "string" }, senha: { type: "string" } }, ["id", "senha"]),
+    executar: async (a, p) => {
+      if (String(p.senha ?? "").length < 6) throw new Error("Senha com 6+ caracteres.");
+      const f = ok(await a.from("chatbot_funcionarios").update({ senha_hash: gerarHashDeSenha(String(p.senha)) }).eq("id", p.id).select("usuario").maybeSingle()) as Args | null;
+      if (!f) throw new Error("Funcionário não encontrado.");
+      return { senha_trocada: f.usuario };
+    } },
+  { name: "atualizar_link_publico", escrita: true, description: "Link público de reserva (slug, ex: 'unicosushi') e/ou cor de destaque (#RRGGBB) da conta. Trocar o slug faz o link antigo parar de funcionar.",
+    inputSchema: obj({ account_id: uuid, slug: { type: "string" }, cor_destaque: { type: "string" } }, ["account_id"]),
+    executar: async (a, p) => {
+      const d: Args = {};
+      if (p.slug !== undefined) { d.slug = normalizarSlug(String(p.slug)); if (!d.slug) throw new Error("slug inválido."); }
+      if (p.cor_destaque !== undefined) { if (!/^#[0-9a-fA-F]{6}$/.test(String(p.cor_destaque))) throw new Error("cor_destaque deve ser #RRGGBB."); d.cor_destaque_manual = p.cor_destaque; }
+      if (!Object.keys(d).length) throw new Error("Nada para alterar.");
+      return ok(await a.from("chatbot_accounts").update(d).eq("id", p.account_id).select("id, slug, cor_destaque_manual").single());
+    } },
+  { name: "enviar_relatorio", escrita: true, description: "Envia agora o relatório (7, 15 ou 30 dias) para os e-mails já cadastrados na conta.",
+    inputSchema: obj({ account_id: uuid, dias: { type: "number", enum: [7, 15, 30] } }, ["account_id"]),
+    executar: async (a, p) => {
+      const config = ok(await a.from("chatbot_account_settings").select("relatorio_email").eq("account_id", p.account_id).maybeSingle()) as Args | null;
+      const emails = String(config?.relatorio_email ?? "").split(",").map((v) => v.trim()).filter(Boolean);
+      if (!emails.length) throw new Error("Cadastre um e-mail (relatorio_email) antes de enviar.");
+      const r = await enviarRelatorioSemanal(emails, await montarRelatorio(a, p.account_id, ultimosDiasEmSaoPauloISO(periodoDoRelatorio(p.dias))));
+      if (!r.sucesso) throw new Error(r.erro ?? "Falha ao enviar o relatório.");
+      await a.from("chatbot_account_settings").update({ relatorio_ultimo_envio_em: new Date().toISOString() }).eq("account_id", p.account_id);
+      return { enviado_para: emails.length };
+    } },
+  { name: "acao_cardapio", escrita: true,
+    description: `Altera o cardápio digital, com as mesmas regras do painel. Veja os ids em ver_cardapio. Ações e seus dados: ${Object.entries(ACOES_DO_CARDAPIO).map(([k, v]) => `${k}: ${v}`).join("; ")}.`,
+    inputSchema: obj({ account_id: uuid, acao: { type: "string", enum: Object.keys(ACOES_DO_CARDAPIO) }, dados: { type: "object" } }, ["account_id", "acao", "dados"]),
+    executar: async (_a, p) => {
+      if (!Object.hasOwn(ACOES_DO_CARDAPIO, String(p.acao))) throw new Error("Ação desconhecida.");
+      await executarAcaoCardapio(p.account_id, p.acao, paraFormData(p.dados));
+      return { feito: p.acao };
+    } },
 ];
 
 /** Texto curto dos argumentos pro histórico da tela de agentes — nunca grava senha. */
