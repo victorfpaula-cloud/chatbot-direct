@@ -32,8 +32,6 @@ import { processarEventoDeMensagem, reprocessarEventosPendentes } from "@/lib/pr
 import { avisarListaDeEspera, lembrarReservasParadas } from "@/lib/tarefasDeReserva";
 import { identificarAnexo, interpretarLeitura, urlDeMidiaConfiavel } from "@/lib/midia";
 import { interpretarRespostaDaEspera } from "@/lib/listaDeEspera";
-import { POST as reservarPeloLink } from "@/app/api/r/[slug]/reservar/route";
-import { POST as disponibilidade } from "@/app/api/r/[slug]/disponibilidade/route";
 
 const PADROES: Record<string, () => any> = {
   chatbot_eventos_direct: () => ({ tentativas: 1, texto_extraido: null, ultimo_erro: null, criado_em: new Date().toISOString(), atualizado_em: new Date().toISOString() }),
@@ -295,25 +293,6 @@ describe("lista de espera e reserva parada", () => {
     banco.chatbot_lembretes_reserva = [];
     banco.chatbot_conversations[0].humano_respondeu_em = new Date().toISOString();
     expect(await lembrarReservasParadas(clienteFalso)).toBe(0);
-  });
-  it("link público: lotou → lista de espera → abre vaga → equipe chama; reservar encerra a espera", async () => {
-    banco.chatbot_accounts[0].slug = "casa";
-    lotar();
-    const chamar = async (rota: any, corpo: any) =>
-      (await rota(new Request("http://x", { method: "POST", body: JSON.stringify({ nome: "Bia Lima", whatsapp: "(15) 99999-8888", data: DATA, periodo: "jantar", pessoas: 4, ...corpo }) }), { params: Promise.resolve({ slug: "casa" }) })).json();
-    expect(await chamar(disponibilidade, {})).toMatchObject({ permitido: false, listaDeEspera: true });
-    expect(await chamar(disponibilidade, { pessoas: 20 })).toMatchObject({ permitido: false, listaDeEspera: false });
-    expect(await chamar(reservarPeloLink, {})).toMatchObject({ ok: false, listaDeEspera: true });
-    expect(await chamar(reservarPeloLink, { espera: true })).toMatchObject({ ok: true, espera: true });
-    await chamar(reservarPeloLink, { espera: true, whatsapp: "5515999998888" });
-    expect(banco.chatbot_lista_espera).toHaveLength(1);
-    expect(banco.chatbot_reservations).toHaveLength(1);
-    banco.chatbot_reservations = [];
-    expect(await chamar(reservarPeloLink, { espera: true })).toMatchObject({ ok: false, temVaga: true });
-    expect(await avisarListaDeEspera(clienteFalso)).toEqual({ avisados: 0, paraEquipe: 1 });
-    expect(await chamar(reservarPeloLink, {})).toMatchObject({ ok: true });
-    expect(banco.chatbot_lista_espera[0].status).toBe("atendida");
-    expect(enviadas).toEqual([]);
   });
   it("entende sim e não da oferta sem confundir outra frase", () => {
     expect(interpretarRespostaDaEspera("Sim!")).toBe(true);

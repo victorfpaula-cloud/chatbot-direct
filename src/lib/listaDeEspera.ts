@@ -4,12 +4,6 @@ type Admin = ReturnType<typeof criarClienteAdmin>;
 
 export const STATUS_ATIVOS_DA_ESPERA = ["aguardando", "avisado", "equipe"];
 
-/** Quem entra pelo link não tem Direct: o WhatsApp identifica a pessoa (repetir o pedido só atualiza). */
-export function idDaEsperaPeloLink(whatsapp: string): string {
-  const digitos = whatsapp.replace(/\D/g, "");
-  return `externo:espera:${digitos.length > 11 && digitos.startsWith("55") ? digitos.slice(2) : digitos}`;
-}
-
 /** Põe (ou atualiza) a pessoa na lista de espera daquele dia+período. */
 export async function entrarNaListaDeEspera(admin: Admin, accountId: string, idDoCliente: string, dados: any): Promise<boolean> {
   const linha = {

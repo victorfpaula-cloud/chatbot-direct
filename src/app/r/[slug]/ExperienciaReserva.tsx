@@ -476,24 +476,11 @@ export function ExperienciaReserva({ slug, config }: { slug: string; config: Con
       }
     }
     const numeroPessoasEl = q("#numero-pessoas")!;
-    // Dia lotado: em vez de reservar, a pessoa entra na lista de espera pelo mesmo caminho.
-    let querEspera = false;
-    const btnEspera = q<HTMLButtonElement>("#btn-lista-espera")!;
-    function definirEspera(ligada: boolean) {
-      querEspera = ligada;
-      q("#btn-confirmar")!.textContent = ligada ? "Entrar na lista de espera" : "Confirmar reserva";
-    }
-    btnEspera.addEventListener("click", (e) => {
-      ondularBotao(btnEspera, e);
-      definirEspera(true);
-      setTimeout(() => trocar("whatsapp"), 180);
-    });
     function ajustarPessoas(delta: number) {
       dados.pessoas = Math.min(20, Math.max(1, dados.pessoas + delta));
       numeroPessoasEl.textContent = String(dados.pessoas);
       gsap.fromTo(numeroPessoasEl, { scale: 1.35, rotation: -6 }, { scale: 1, rotation: 0, duration: 0.35, ease: "back.out(2.4)" });
       vibrar(6);
-      btnEspera.hidden = true;
       montarCadeiras();
       const nova = cadeirasEl.children[dados.pessoas - 1];
       if (nova) gsap.fromTo(nova, { scale: 0, rotation: -30 }, { scale: 1, rotation: 0, duration: 0.4, ease: "back.out(2.8)" });
@@ -506,8 +493,6 @@ export function ExperienciaReserva({ slug, config }: { slug: string; config: Con
     btnPessoasContinuar.addEventListener("click", async (e) => {
       ondularBotao(btnPessoasContinuar, e);
       dicaPessoas.textContent = "";
-      btnEspera.hidden = true;
-      definirEspera(false);
       btnPessoasContinuar.disabled = true;
       try {
         const resposta = await fetch(`/api/r/${slug}/disponibilidade`, {
@@ -519,7 +504,6 @@ export function ExperienciaReserva({ slug, config }: { slug: string; config: Con
         if (!resultado.permitido) {
           dicaPessoas.textContent = resultado.mensagem || "Não conseguimos confirmar essa quantidade — tenta um número menor.";
           dicaPessoas.classList.add(styles.dicaErro);
-          btnEspera.hidden = !resultado.listaDeEspera;
           return;
         }
         setTimeout(() => trocar("whatsapp"), 180);
@@ -634,27 +618,21 @@ export function ExperienciaReserva({ slug, config }: { slug: string; config: Con
             data: dados.dataEscolhida,
             periodo: dados.periodo,
             pessoas: dados.pessoas,
-            espera: querEspera,
           }),
         });
         const resultado = await resposta.json();
         if (!resultado.ok) {
           dicaConfirmacao.textContent = resultado.mensagem || "Não deu pra confirmar — tenta de novo em instantes.";
           dicaConfirmacao.classList.add(styles.dicaErro);
-          // Lotou (ou abriu vaga) enquanto a pessoa preenchia: o botão passa a fazer o que dá agora.
-          if (resultado.temVaga) definirEspera(false);
-          else if (resultado.listaDeEspera) definirEspera(true);
           return;
         }
-        q("#fim-titulo")!.textContent = resultado.espera ? "Você está na lista!" : "Reserva confirmada!";
-        linkAgenda.style.display = resultado.espera ? "none" : "";
         fimTexto.textContent = resultado.mensagem;
         linkAgenda.href = linkAdicionarNaAgenda();
         vibrar([15, 40, 15]);
         setTimeout(() => {
           trocar("fim");
           setTimeout(() => {
-            if (!resultado.espera) estourarConfete();
+            estourarConfete();
             gsap.to("#check-path", { strokeDashoffset: 0, duration: 0.6, ease: "power2.out", delay: 0.2 });
           }, 400);
         }, 180);
@@ -1061,9 +1039,6 @@ export function ExperienciaReserva({ slug, config }: { slug: string; config: Con
                   Continuar
                 </button>
                 <span className={styles.dica} id="dica-pessoas" />
-                <button className={styles.botaoPrincipal} id="btn-lista-espera" hidden>
-                  Entrar na lista de espera
-                </button>
               </div>
             </div>
           </div>
@@ -1132,7 +1107,7 @@ export function ExperienciaReserva({ slug, config }: { slug: string; config: Con
                 <path id="check-path" d="M4 12l5 5L20 6" />
               </svg>
             </div>
-            <h1 className={`${styles.titulo} ${styles.elem}`} style={{ fontSize: "clamp(30px,7vw,42px)" }} id="fim-titulo">
+            <h1 className={`${styles.titulo} ${styles.elem}`} style={{ fontSize: "clamp(30px,7vw,42px)" }}>
               Reserva confirmada!
             </h1>
             <p className={`${styles.subtitulo} ${styles.elem}`} id="fim-texto">
