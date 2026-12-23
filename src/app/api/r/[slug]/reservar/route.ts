@@ -2,15 +2,21 @@ import { NextRequest, NextResponse } from "next/server";
 import crypto from "node:crypto";
 import { criarClienteAdmin } from "@/lib/supabase/admin";
 import {
+  aceitaListaDeEspera,
+  buscarConfig,
+  cabeNoLimite,
   diaDaSemanaFechado,
   formatarHoraMinuto,
   janelaDoDiaDaSemana,
+  limiteMaximoDoPeriodo,
   minutosDoDia,
   parseHorarioLivre,
   prepararConfirmacaoDeReserva,
   sincronizarComPlanilha,
+  somaPessoasReservadas,
   type JanelaHorarioDoDia,
 } from "@/lib/reservas";
+import { encerrarEspera, entrarNaListaDeEspera, idDaEsperaPeloLink } from "@/lib/listaDeEspera";
 import { buscarContaPorSlug, hojeISO, montarConfigPublica } from "@/lib/reservaExterna";
 
 function paraDataBR(iso: string): string {
@@ -104,11 +110,39 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     whatsapp,
   };
 
+  const idDaEspera = idDaEsperaPeloLink(whatsapp);
+
+  if (corpo?.espera === true) {
+    const { data: configCompleta } = await buscarConfig(admin, conta.id);
+    const diaInteiro = config.modo === "horario";
+    const limite = limiteMaximoDoPeriodo(configCompleta, diaInteiro ? undefined : periodo);
+    const reservadas = await somaPessoasReservadas(admin, conta.id, data, diaInteiro ? null : periodo);
+    // Abriu lugar enquanto a pessoa preenchia: melhor reservar do que esperar.
+    if (typeof limite !== "number" || cabeNoLimite(reservadas, pessoas, limite)) {
+      return NextResponse.json({ ok: false, temVaga: true, mensagem: "Boa notícia: acabou de abrir vaga! Toque em Confirmar reserva." });
+    }
+    if (!Number.isInteger(pessoas) || !aceitaListaDeEspera(configCompleta, periodo, pessoas)) {
+      return NextResponse.json({ ok: false, mensagem: "Não temos lista de espera para esse dia." });
+    }
+    const entrou = await entrarNaListaDeEspera(admin, conta.id, idDaEspera, dados);
+    return NextResponse.json(
+      entrou
+        ? { ok: true, espera: true, mensagem: "Se abrir uma vaga, a equipe te chama no WhatsApp. Ainda não é uma reserva confirmada, tá?" }
+        : { ok: false, mensagem: "Deu um probleminha aqui pra te colocar na lista — tenta de novo em alguns minutos." }
+    );
+  }
+
   const resultado = await prepararConfirmacaoDeReserva(admin, conta.id, dados);
 
   if (resultado.ok && resultado.reservaId) {
     await sincronizarComPlanilha(admin, resultado.config, resultado.reservaId, dados);
   }
 
-  return NextResponse.json({ ok: resultado.ok, mensagem: resultado.mensagem });
+  if (resultado.ok) await encerrarEspera(admin, conta.id, idDaEspera, data, "atendida");
+
+  return NextResponse.json({
+    ok: resultado.ok,
+    mensagem: resultado.mensagem,
+    listaDeEspera: Boolean(resultado.lotado) && aceitaListaDeEspera(resultado.config, periodo, pessoas),
+  });
 }

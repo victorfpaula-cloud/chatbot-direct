@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { criarClienteAdmin } from "@/lib/supabase/admin";
 import {
+  aceitaListaDeEspera,
   buscarConfig,
   cabeNoLimite,
   diaDaSemanaFechado,
@@ -97,7 +98,11 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       const mensagem =
         configCompleto?.reserva_mensagem_limite_maximo?.trim() ||
         "Nossas reservas do dia já estão encerradas porque todas as mesas já foram preenchidas. Nosso atendimento será apenas por ordem de chegada.";
-      return NextResponse.json({ permitido: false, mensagem });
+      return NextResponse.json({
+        permitido: false,
+        mensagem,
+        listaDeEspera: aceitaListaDeEspera(configCompleto, periodo, pessoas),
+      });
     }
   }
 

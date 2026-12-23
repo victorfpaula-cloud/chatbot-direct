@@ -1057,6 +1057,13 @@ export function resumoDaReserva(dados: any): string {
   return `${dados.quantidade_pessoas} pessoa(s), dia ${dados.data_reserva_br}${periodo ? `, ${periodo}` : ""}`;
 }
 
+/** Lista ligada e o grupo caberia na casa vazia (maior que isso, nunca abriria vaga). */
+export function aceitaListaDeEspera(config: any, periodo: string | null | undefined, pessoas: number): boolean {
+  if (!config || config.reserva_lista_espera_habilitada === false) return false;
+  const limite = limiteMaximoDoPeriodo(config, config.reserva_modo === "horario" ? undefined : periodo ?? undefined);
+  return typeof limite === "number" && cabeNoLimite(0, pessoas, limite);
+}
+
 /** Período lotado: oferece aviso se abrir vaga. Devolve false quando não cabe oferecer. */
 async function oferecerListaDeEspera(
   admin: Admin,
@@ -1066,10 +1073,7 @@ async function oferecerListaDeEspera(
   dados: any,
   config: any
 ): Promise<boolean> {
-  if (!config || config.reserva_lista_espera_habilitada === false || !dados.data_reserva) return false;
-  const limite = limiteMaximoDoPeriodo(config, config.reserva_modo === "horario" ? undefined : dados.periodo);
-  // Grupo maior que a casa inteira: nunca abriria vaga.
-  if (typeof limite !== "number" || !cabeNoLimite(0, dados.quantidade_pessoas, limite)) return false;
+  if (!dados.data_reserva || !aceitaListaDeEspera(config, dados.periodo, dados.quantidade_pessoas)) return false;
 
   await atualizarEtapa(admin, conversaId, "lista_espera", dados);
   await enviarMensagemComBotoes(conta.access_token, idDoCliente, "Se abrir uma vaga nesse dia, quer que eu te avise?", [

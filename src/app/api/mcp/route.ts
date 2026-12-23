@@ -21,8 +21,8 @@ const INSTRUCOES =
   "Para melhorar a base de conhecimento, veja listar_atendimentos e procure respostas do tipo 'não tenho essa informação'. " +
   "O bot divide sozinho respostas longas. Ele ouve áudio (vira texto e pode até abrir uma reserva), olha foto e agradece marcação em story " +
   "(midia_direct_habilitada); vídeo, figurinha e post compartilhado ficam sem resposta. Mensagem que falha é tentada de novo sozinha (ver_mensagens_na_fila). " +
-  "Reserva pelo Direct e pelo link nunca passa da lotação. Dia lotado: o bot oferece lista de espera (ver_lista_espera, reserva_lista_espera_habilitada) e, " +
-  "quando abre lugar, chama a pessoa no Direct; se já passou de 24h da última mensagem dela, o status vira 'equipe' e alguém precisa chamar no WhatsApp. " +
+  "Reserva pelo Direct e pelo link nunca passa da lotação. Dia lotado: o bot e o link público oferecem lista de espera (ver_lista_espera, reserva_lista_espera_habilitada) e, " +
+  "quando abre lugar, chama a pessoa no Direct; se já passou de 24h da última mensagem dela, ou se ela entrou pelo link, o status vira 'equipe' e alguém precisa chamar no WhatsApp. " +
   "Quem para no meio da reserva recebe um lembrete só (reserva_recuperacao_habilitada; resultado em ver_reservas_recuperadas).";
 
 type Chave = { id: string; nome: string; escopo: "leitura" | "total" };
