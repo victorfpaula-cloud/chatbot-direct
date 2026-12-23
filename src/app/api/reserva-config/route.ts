@@ -146,6 +146,11 @@ export async function POST(request: NextRequest) {
       // null aqui, mesmo que o campo chegue vazio por algum motivo.
       reserva_lembrete_horario: reservaLembreteHorario || "18:40",
       reserva_admin_whatsapp: reservaAdminWhatsapp || null,
+      // Tela aberta antes desses campos existirem não manda o marcador: não mexe nos valores salvos.
+      ...(formData.has("recuperacao_presente") && {
+        reserva_lista_espera_habilitada: formData.get("reserva_lista_espera_habilitada") === "on",
+        reserva_recuperacao_habilitada: formData.get("reserva_recuperacao_habilitada") === "on",
+      }),
       updated_at: new Date().toISOString(),
     },
     { onConflict: "account_id" }

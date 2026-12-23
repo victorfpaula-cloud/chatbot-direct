@@ -27,7 +27,7 @@ export default async function GeminiConfigPage({
   const { data: config } = await admin
     .from("chatbot_account_settings")
     .select(
-      "tom_de_voz, guardrails, base_conhecimento, chatbot_direct_habilitado, cardapio_receitas_habilitado, cardapio_receitas_texto"
+      "tom_de_voz, guardrails, base_conhecimento, chatbot_direct_habilitado, cardapio_receitas_habilitado, cardapio_receitas_texto, midia_direct_habilitada"
     )
     .eq("account_id", params.id)
     .maybeSingle();
@@ -136,6 +136,24 @@ export default async function GeminiConfigPage({
             placeholder={"Ex:\nTorta de limão: massa amanteigada, creme de limão, leite condensado, merengue italiano.\nBrigadeiro gourmet: chocolate belga, leite condensado, manteiga, granulado nobre."}
             className={`${CLASSE_CAMPO_TEXTAREA} mt-3`}
           />
+        </div>
+
+        <div className={CLASSE_SECAO}>
+          <input type="hidden" name="midia_presente" value="1" />
+          <label className="flex items-center gap-2 text-sm text-neutral-200">
+            <input
+              type="checkbox"
+              name="midia_direct_habilitada"
+              defaultChecked={config?.midia_direct_habilitada ?? true}
+              className={CLASSE_CHECKBOX}
+            />
+            Responder áudio, foto e marcação em story
+          </label>
+          <p className={CLASSE_AJUDA}>
+            O bot ouve o áudio e responde como se fosse uma mensagem escrita (inclusive para reservar), olha a
+            foto antes de responder e agradece quando alguém marca a conta num story, uma vez por dia por
+            pessoa. Vídeo, figurinha e post compartilhado continuam sem resposta.
+          </p>
         </div>
 
         <button type="submit" className={CLASSE_BOTAO_SALVAR}>

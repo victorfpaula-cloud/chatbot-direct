@@ -11,6 +11,7 @@ import { enviarRelatorioSemanal } from "@/lib/email";
 import { ultimosDiasEmSaoPauloISO } from "@/lib/datas";
 import { normalizarSlug } from "@/lib/slug";
 import { notificarNovaReserva } from "@/lib/notificacoesAdmin";
+import { STATUS_ATIVOS_DA_ESPERA } from "@/lib/listaDeEspera";
 
 type Admin = ReturnType<typeof criarClienteAdmin>;
 type Args = Record<string, any>;
@@ -34,7 +35,8 @@ const COLUNAS_PUBLICAS_DA_CONTA =
 const T = { texto: "string", bool: "boolean", int: "number", json: "object" } as const;
 const CAMPOS_EDITAVEIS: Record<string, keyof typeof T> = {
   base_conhecimento: "texto", tom_de_voz: "texto", guardrails: "texto",
-  cardapio_receitas_habilitado: "bool", cardapio_receitas_texto: "texto",
+  cardapio_receitas_habilitado: "bool", cardapio_receitas_texto: "texto", midia_direct_habilitada: "bool",
+  reserva_recuperacao_habilitada: "bool", reserva_lista_espera_habilitada: "bool",
   palavra_chave_reserva: "texto", palavra_chave_alterar_reserva: "texto", reserva_habilitada: "bool",
   reserva_regras_texto: "texto", google_sheet_id: "texto", reserva_modo: "texto", reserva_horarios: "json",
   reserva_limite_normal: "int", reserva_limite_maximo: "int", reserva_limite_maximo_jantar: "int",
@@ -264,6 +266,38 @@ export const FERRAMENTAS: Ferramenta[] = [
       if (p.ate) q = q.lte("data_agendamento", p.ate);
       return ok(await q);
     } },
+  { name: "ver_lista_espera", escrita: false, description: "Quem espera vaga em dia lotado, de hoje em diante. status: aguardando, avisado (vaga oferecida no Direct) ou equipe (abriu vaga, mas alguém precisa chamar no WhatsApp).",
+    inputSchema: obj({ account_id: uuid, limite: limite(100) }),
+    executar: async (a, p) => {
+      let q = a.from("chatbot_lista_espera").select("*").in("status", STATUS_ATIVOS_DA_ESPERA).gte("data_reserva", paraISO(agoraEmSaoPaulo()))
+        .order("data_reserva", { ascending: true }).order("criado_em", { ascending: true }).limit(lim(p.limite, 100));
+      if (p.account_id) q = q.eq("account_id", p.account_id);
+      return ok(await q);
+    } },
+  { name: "ver_reservas_recuperadas", escrita: false, description: "Lembretes enviados a quem parou no meio da reserva e quantas dessas pessoas reservaram em até 24h, nos últimos 7, 15 ou 30 dias.",
+    inputSchema: obj({ account_id: uuid, dias: { type: "number", enum: [7, 15, 30] } }, ["account_id"]),
+    executar: async (a, p) => {
+      const desde = new Date(Date.now() - (Number(p.dias) || 30) * 24 * 60 * 60 * 1000).toISOString();
+      const [lembretes, reservas] = await Promise.all([
+        a.from("chatbot_lembretes_reserva").select("instagram_scoped_id, etapa, enviado_em").eq("account_id", p.account_id).gte("enviado_em", desde),
+        a.from("chatbot_reservations").select("instagram_scoped_id, confirmado_em").eq("account_id", p.account_id).gte("confirmado_em", desde),
+      ]);
+      const feitas = ok(reservas) as Args[];
+      const enviados = ok(lembretes) as Args[];
+      const recuperadas = enviados.filter((l) => feitas.some((r) => {
+        const espera = new Date(r.confirmado_em).getTime() - new Date(l.enviado_em).getTime();
+        return r.instagram_scoped_id === l.instagram_scoped_id && espera >= 0 && espera < 24 * 60 * 60 * 1000;
+      }));
+      return { lembretes_enviados: enviados.length, reservaram_depois: recuperadas.length };
+    } },
+  { name: "ver_mensagens_na_fila", escrita: false, description: "Mensagens do Direct que falharam. O sistema tenta até 3 vezes sozinho; as que têm tentativas = 3 ficaram sem resposta automática.",
+    inputSchema: obj({ account_id: uuid, limite: limite(50) }),
+    executar: async (a, p) => {
+      let q = a.from("chatbot_eventos_direct").select("message_id, account_id, cliente_id, texto_extraido, tentativas, ultimo_erro, criado_em")
+        .lt("atualizado_em", new Date(Date.now() - 90_000).toISOString()).order("criado_em", { ascending: false }).limit(lim(p.limite, 50));
+      if (p.account_id) q = q.eq("account_id", p.account_id);
+      return ok(await q);
+    } },
   { name: "listar_reservas_excluidas", escrita: false, description: "Reservas excluídas, guardadas no arquivo. Podem voltar com restaurar_reserva.",
     inputSchema: obj({ account_id: uuid, limite: limite(100) }),
     executar: async (a, p) => {
@@ -393,6 +427,9 @@ export const FERRAMENTAS: Ferramenta[] = [
       ok(await a.from("chatbot_direct_pausas").upsert({ account_id: p.account_id, cliente_instagram_scoped_id: p.cliente_instagram_scoped_id, pausado_em: new Date().toISOString() }, { onConflict: "account_id,cliente_instagram_scoped_id" }));
       return { pausado_por: "24h" };
     } },
+  { name: "remover_da_lista_espera", escrita: true, description: "Tira uma pessoa da lista de espera (id de ver_lista_espera).",
+    inputSchema: obj({ id: { type: "string" } }, ["id"]),
+    executar: async (a, p) => ok(await a.from("chatbot_lista_espera").update({ status: "removida" }).eq("id", p.id).select().single()) },
   { name: "restaurar_reserva", escrita: true, description: "Traz de volta uma reserva excluída (id de listar_reservas_excluidas).",
     inputSchema: obj({ id: { type: "string" } }, ["id"]),
     executar: async (a, p) => {

@@ -23,6 +23,8 @@ export async function POST(request: NextRequest) {
       base_conhecimento: baseConhecimento,
       cardapio_receitas_habilitado: cardapioReceitasHabilitado,
       cardapio_receitas_texto: cardapioReceitasTexto || null,
+      // Tela aberta antes desse campo existir não manda o marcador: não mexe no valor salvo.
+      ...(formData.has("midia_presente") && { midia_direct_habilitada: formData.get("midia_direct_habilitada") === "on" }),
       updated_at: new Date().toISOString(),
     },
     { onConflict: "account_id" }

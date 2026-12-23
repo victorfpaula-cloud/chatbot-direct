@@ -19,7 +19,11 @@ const INSTRUCOES =
   "Antes de criar ou mudar reserva, confira ver_vagas: criar_reserva não barra lotação. Ela já avisa a equipe, soma no total e vai para a planilha. " +
   "Reserva excluída por engano volta com restaurar_reserva. atualizar_configuracoes altera só os campos enviados e devolve os valores anteriores. " +
   "Para melhorar a base de conhecimento, veja listar_atendimentos e procure respostas do tipo 'não tenho essa informação'. " +
-  "O bot divide sozinho respostas longas. Áudio, foto e story ainda ficam sem resposta.";
+  "O bot divide sozinho respostas longas. Ele ouve áudio (vira texto e pode até abrir uma reserva), olha foto e agradece marcação em story " +
+  "(midia_direct_habilitada); vídeo, figurinha e post compartilhado ficam sem resposta. Mensagem que falha é tentada de novo sozinha (ver_mensagens_na_fila). " +
+  "Reserva pelo Direct e pelo link nunca passa da lotação. Dia lotado: o bot oferece lista de espera (ver_lista_espera, reserva_lista_espera_habilitada) e, " +
+  "quando abre lugar, chama a pessoa no Direct; se já passou de 24h da última mensagem dela, o status vira 'equipe' e alguém precisa chamar no WhatsApp. " +
+  "Quem para no meio da reserva recebe um lembrete só (reserva_recuperacao_habilitada; resultado em ver_reservas_recuperadas).";
 
 type Chave = { id: string; nome: string; escopo: "leitura" | "total" };
 
@@ -37,7 +41,7 @@ async function tratar(msg: any, chave: Chave) {
       return { jsonrpc: "2.0", id, result: {
         protocolVersion: VERSOES.includes(pedida) ? pedida : VERSOES[0],
         capabilities: { tools: { listChanged: false } },
-        serverInfo: { name: "chatbot-direct", version: "1.1.0" },
+        serverInfo: { name: "chatbot-direct", version: "1.2.0" },
         instructions: INSTRUCOES,
       } };
     }

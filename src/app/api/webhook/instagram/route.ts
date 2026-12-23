@@ -1,10 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { criarClienteAdmin } from "@/lib/supabase/admin";
-import { assinaturaValida, buscarPerfilDoCliente, enviarMensagemDirect } from "@/lib/metaMessaging";
-import { decidirEResponder } from "@/lib/respostaAutomatica";
-import { registrarAtendimento } from "@/lib/atendimentos";
-import { contaTemIgnorados, usernameEstaIgnorado } from "@/lib/ignorados";
-import { encaminharMencaoPraShoppingHub, encaminharMensagemPraShoppingHub } from "@/lib/shoppinghubBridge";
+import { assinaturaValida } from "@/lib/metaMessaging";
+import { MensagemNaoRegistrada, processarEventoDeMensagem } from "@/lib/processarDirect";
 
 // Sem isso, a Vercel usa o padrão de 10s — insuficiente pra esperar a ponte com o ShoppingHub
 // processar uma menção de Story (baixa+comprimi a mídia do lado dele antes de responder, pode levar
@@ -45,18 +42,25 @@ export async function POST(request: NextRequest) {
 
   const entradas: any[] = Array.isArray(payload?.entry) ? payload.entry : [];
 
+  let pedirDeNovo = false;
+
   for (const entrada of entradas) {
     const eventosDeMensagem: any[] = Array.isArray(entrada?.messaging) ? entrada.messaging : [];
 
     for (const evento of eventosDeMensagem) {
       try {
-        await processarEventoDeMensagem(admin, evento);
+        if (evento?.message?.is_echo) await processarEcoDeMensagem(admin, evento);
+        else await processarEventoDeMensagem(admin, evento);
       } catch (erro) {
+        if (erro instanceof MensagemNaoRegistrada) pedirDeNovo = true;
         console.error("Erro processando evento de mensagem do Direct:", erro);
       }
     }
   }
 
+  // Banco fora do ar: a mensagem nem chegou a ser registrada, então a Meta precisa mandar de novo
+  // (o que já foi atendido neste mesmo lote é ignorado pelo message_id).
+  if (pedirDeNovo) return NextResponse.json({ ok: false }, { status: 503 });
   return NextResponse.json({ ok: true });
 }
 
@@ -148,7 +152,14 @@ async function processarEcoDeMensagem(admin: ReturnType<typeof criarClienteAdmin
       .limit(1)
       .maybeSingle();
     if (erroReserva) throw erroReserva;
-    if (reservaEmAndamento) return;
+    if (reservaEmAndamento) {
+      // Tem gente da equipe na conversa: não manda o lembrete automático de reserva parada.
+      await admin
+        .from("chatbot_conversations")
+        .update({ humano_respondeu_em: new Date().toISOString() })
+        .eq("id", reservaEmAndamento.id);
+      return;
+    }
 
     const { error: erroPausa } = await admin.from("chatbot_direct_pausas").upsert(
       {
@@ -166,188 +177,5 @@ async function processarEcoDeMensagem(admin: ReturnType<typeof criarClienteAdmin
   } catch (erro) {
     // Qualquer falha aqui = NÃO pausa. Melhor o bot responder junto com um humano do que travar.
     console.error("Erro ao avaliar echo do Direct — não pausando por segurança:", erro);
-  }
-}
-
-async function processarEventoDeMensagem(admin: ReturnType<typeof criarClienteAdmin>, evento: any) {
-  const mensagemOriginal = evento?.message;
-  const postback = evento?.postback;
-
-  if (mensagemOriginal?.is_echo) {
-    await processarEcoDeMensagem(admin, evento);
-    return;
-  }
-
-  if (!mensagemOriginal && !postback) {
-    return;
-  }
-
-  // Reação de emoji a um Story (❤️, 😮, 😂 etc. pelo seletor de reações rápidas, sem digitar nada)
-  // chega da Meta como uma message NORMAL, com reply_to.story preenchido e o `text` sendo só o
-  // emoji — não dá pra distinguir isso de "mensagem de verdade" só pelo texto estar vazio, porque
-  // aqui ele vem preenchido. Diferente de uma resposta de TEXTO a um story (ex: cliente responde
-  // "Que delícia!" no story) — isso também tem reply_to.story, mas o texto tem palavra de
-  // verdade, então continua caindo no fluxo normal (reserva/palavra-chave/Gemini) como deveria.
-  // Pedido do Victor: instrução no Gemini pra ignorar emoji não bastava, porque isso aqui nem
-  // chega a entrar no Gemini de propósito — só filtra ANTES, igual o is_echo acima.
-  const ehReacaoDeEmojiAoStory =
-    Boolean(mensagemOriginal?.reply_to?.story) &&
-    typeof mensagemOriginal?.text === "string" &&
-    mensagemOriginal.text.length > 0 &&
-    !/[\p{L}\p{N}]/u.test(mensagemOriginal.text);
-
-  if (ehReacaoDeEmojiAoStory) {
-    return;
-  }
-
-  // Toque num botão do novo formato (Button Template, usado no fluxo de reserva) chega como um
-  // evento "postback", NÃO como "message" — é um formato totalmente diferente da Meta. Normaliza
-  // aqui pro mesmo formato que o resto do código já entende (`quick_reply.payload`), então nada
-  // mais precisa saber se foi um toque de botão ou uma resposta digitada.
-  //
-  // `text` aqui recebe o TÍTULO do botão, não só o payload — investigado depois de ver vários
-  // "[botão] Reserva de Mesas" / "Aniversariante do Mês" / "Rodízio - Informações" etc. chegando
-  // sem nenhuma resposta (tabela chatbot_atendimentos, status sem_resposta): são os Ice
-  // Breakers/menu configurados direto no Instagram, não os botões que O NOSSO fluxo de reserva
-  // manda — chegam como postback com um payload que a gente não reconhece. Sem o texto, a
-  // checagem de palavra-chave de reserva (bateuPalavraChave, em processarMensagemDeReserva) e o
-  // caminho de palavra-chave/Gemini (em decidirEResponder) exigem `mensagem.text`, então o toque
-  // caía direto no "sem_resposta" final, mudo. Passando o título como texto, um toque em "Reserva
-  // de Mesas" passa a valer como se a pessoa tivesse digitado isso — dispara a palavra-chave de
-  // reserva normalmente (ou cai no Gemini, se não bater nenhuma). Não afeta os botões DO nosso
-  // fluxo (Hoje/Amanhã/Sim/Não etc.): todo `interpretar*` já confere o payload ANTES do texto
-  // (RESERVA_DATA_HOJE etc. sempre ganham), então ter o texto preenchido em paralelo não muda nada
-  // pra quem já está no meio de uma reserva — só ajuda quem clicou um botão que não bate com nada.
-  const mensagem: { text?: string; quick_reply?: { payload: string } } = postback
-    ? { quick_reply: { payload: postback.payload }, text: postback.title || undefined }
-    : mensagemOriginal;
-
-  const idDaMensagem: string | undefined = postback
-    ? postback.mid ?? `postback_${evento?.sender?.id}_${evento?.timestamp}_${postback.payload}`
-    : mensagemOriginal?.mid;
-  const idDoCliente: string | undefined = evento?.sender?.id;
-  const idDaContaRecebendo: string | undefined = evento?.recipient?.id;
-  const textoDaMensagem: string | undefined = mensagem.text;
-  // A Meta manda o horário de verdade (epoch em ms) em todo evento de messaging — usa ele como
-  // "quando a mensagem chegou"; `new Date()` aqui só é um fallback (nunca deveria faltar na
-  // prática) pra não deixar a coluna nula à toa.
-  const mensagemRecebidaEm: string = evento?.timestamp
-    ? new Date(Number(evento.timestamp)).toISOString()
-    : new Date().toISOString();
-
-  if (!idDaMensagem || !idDoCliente || !idDaContaRecebendo) {
-    return;
-  }
-
-  const { error: erroAoRegistrar } = await admin
-    .from("chatbot_processed_messages")
-    .insert({ message_id: idDaMensagem });
-
-  if (erroAoRegistrar) {
-    if ((erroAoRegistrar as any).code === "23505") return;
-    throw erroAoRegistrar;
-  }
-
-  const { data: conta, error: erroAoBuscarConta } = await admin
-    .from("chatbot_accounts")
-    .select("id, access_token, instagram_username, page_name, shoppinghub")
-    .eq("instagram_user_id", idDaContaRecebendo)
-    .eq("active", true)
-    .maybeSingle();
-
-  if (erroAoBuscarConta) throw erroAoBuscarConta;
-
-  if (!conta) {
-    console.warn(
-      `Mensagem recebida pra uma conta ainda não conectada no sistema (instagram_user_id=${idDaContaRecebendo}).`
-    );
-    return;
-  }
-
-  // @usuário na lista de ignorados dessa conta (ex.: o próprio dono) — ignora completamente, sem
-  // responder e sem registrar em chatbot_atendimentos (ver src/app/contas/[id]/ignorados). Só
-  // busca o perfil na Graph API (custa uma chamada extra) se a conta tiver algum @usuário
-  // cadastrado pra ignorar — a maioria não tem, então a maioria das mensagens não paga esse custo.
-  if (await contaTemIgnorados(admin, conta.id)) {
-    const perfil = await buscarPerfilDoCliente(conta.access_token, idDoCliente);
-    if (await usernameEstaIgnorado(admin, conta.id, perfil.username)) {
-      return;
-    }
-  }
-
-  // Conta marcada como "do ShoppingHub" (ver coluna `shoppinghub` em chatbot_accounts) — não usa
-  // NADA da lógica local (reserva/palavra-chave/Gemini própria, nem o histórico de
-  // chatbot_atendimentos): só repassa pro ShoppingHub decidir, e manda a resposta (ou processa a
-  // menção) com o token desta conta. Ver src/lib/shoppinghubBridge.ts.
-  if (conta.shoppinghub) {
-    const anexos: any[] = Array.isArray(mensagemOriginal?.attachments) ? mensagemOriginal.attachments : [];
-    const mencaoDeStory = anexos.find((anexo) => anexo?.type === "story_mention");
-
-    if (mencaoDeStory?.payload?.url) {
-      const perfil = await buscarPerfilDoCliente(conta.access_token, idDoCliente);
-      if (!perfil.username) {
-        console.warn(`Menção de Story (ShoppingHub) sem @usuário resolvido (IGSID=${idDoCliente}) — descartada.`);
-        return;
-      }
-      await encaminharMencaoPraShoppingHub({
-        instagramUserId: idDaContaRecebendo,
-        instagramScopedId: idDoCliente,
-        username: perfil.username,
-        url: mencaoDeStory.payload.url,
-        mid: idDaMensagem,
-      });
-      return;
-    }
-
-    if (!textoDaMensagem) {
-      return;
-    }
-
-    const perfil = await buscarPerfilDoCliente(conta.access_token, idDoCliente);
-    const respostaFinal = await encaminharMensagemPraShoppingHub({
-      instagramUserId: idDaContaRecebendo,
-      contatoId: idDoCliente,
-      texto: textoDaMensagem,
-      username: perfil.username,
-      nome: perfil.nome,
-    });
-
-    await enviarMensagemDirect(conta.access_token, idDoCliente, respostaFinal);
-    return;
-  }
-
-  // Descrição amigável do que o cliente mandou, pra aparecer no histórico de atendimentos — toque
-  // num botão (postback) não tem texto de verdade, então usa o título do botão nesse caso.
-  const descricaoDaMensagemRecebida = postback
-    ? `[botão] ${postback.title ?? postback.payload}`
-    : textoDaMensagem ?? "[mensagem sem texto — áudio, imagem, story etc.]";
-
-  // Etapa 6 — fluxo de reserva: checado ANTES de palavra-chave/Gemini dentro de decidirEResponder,
-  // porque enquanto alguém está no meio de uma reserva (respondendo data/período/pessoas/
-  // WhatsApp/confirmação), toda mensagem nova dessa pessoa precisa ser tratada como resposta da
-  // pergunta atual — nunca cair no atendimento normal por engano.
-  const { tipoResposta, respostaResumo, erroOcorrido } = await decidirEResponder(
-    admin,
-    conta,
-    idDoCliente,
-    mensagem
-  );
-
-  // Registro no histórico de atendimentos (melhor esforço — nunca atrasa nem derruba o
-  // processamento da mensagem de verdade, mesmo se der algum problema aqui).
-  await registrarAtendimento(admin, {
-    contaId: conta.id,
-    tokenDaConta: conta.access_token,
-    idDoCliente,
-    mensagemRecebida: descricaoDaMensagemRecebida,
-    mensagemRecebidaEm,
-    tipoResposta,
-    respostaEnviada: respostaResumo,
-    status: erroOcorrido ? "erro" : tipoResposta === "sem_resposta" ? "sem_resposta" : "respondido",
-    erroDetalhe: erroOcorrido ? String((erroOcorrido as any)?.message ?? erroOcorrido) : null,
-  });
-
-  if (erroOcorrido) {
-    console.error("Erro processando evento de mensagem do Direct:", erroOcorrido);
   }
 }

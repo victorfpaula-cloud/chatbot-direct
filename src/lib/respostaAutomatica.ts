@@ -11,7 +11,11 @@ import type { TipoRespostaAtendimento } from "@/lib/atendimentos";
 
 type Admin = ReturnType<typeof criarClienteAdmin>;
 type Conta = { id: string; access_token: string; instagram_username: string | null; page_name: string | null };
-type Mensagem = { text?: string; quick_reply?: { payload: string } };
+export type MidiaRecebida =
+  | { tipo: "mencao_story" }
+  | { tipo: "imagem"; descricao: string }
+  | { tipo: "ilegivel"; rotulo: "áudio" | "foto" };
+type Mensagem = { text?: string; quick_reply?: { payload: string }; midia?: MidiaRecebida };
 
 // Quanto tempo o bot fica calado numa conversa depois de uma intervenção humana (alguém da
 // equipe respondendo manualmente pelo próprio Instagram/Meta Business Suite — pedido do Victor,
@@ -189,7 +193,8 @@ export async function decidirEResponder(
 
           if (erroAoBuscarPalavrasChave) throw erroAoBuscarPalavrasChave;
 
-          const textoNormalizado = normalizar(textoAgrupado);
+          // Palavra-chave só vale pro que a PESSOA escreveu, nunca pra descrição automática de uma foto.
+          const textoNormalizado = normalizar(textoAgrupado.split("\n").filter((l) => !l.startsWith(INICIO_DA_FOTO)).join("\n"));
 
           const palavraChaveCorrespondente = (palavrasChave ?? []).find((pc) => {
             const variacoes = (pc.palavra_chave ?? "")
@@ -216,7 +221,7 @@ export async function decidirEResponder(
             tipoResposta = "palavra_chave";
             respostaResumo = mensagensDaSequencia.join(" | ") || null;
           } else {
-            const respostaGemini = await responderComGemini(admin, conta, idDoCliente, textoAgrupado);
+            const respostaGemini = await responderComGemini(admin, conta, idDoCliente, textoAgrupado, { falharSeVazio: true });
 
             if (respostaGemini) {
               tipoResposta = "gemini";
@@ -227,6 +232,10 @@ export async function decidirEResponder(
           }
         }
       }
+    } else if (mensagem.midia) {
+      const resposta = await responderMidia(admin, conta, idDoCliente, mensagem.midia);
+      tipoResposta = resposta.tipo;
+      respostaResumo = resposta.texto;
     } else {
       tipoResposta = "sem_resposta";
     }
@@ -235,6 +244,75 @@ export async function decidirEResponder(
   }
 
   return { tipoResposta, respostaResumo, erroOcorrido };
+}
+
+const INICIO_DA_FOTO = "[O cliente mandou uma foto. Descrição automática do que aparece:";
+const INSTRUCAO_SOBRE_FOTO =
+  "A mensagem do cliente traz a descrição automática de uma foto que ele mandou. Responda ao que ele provavelmente quer com ela, sem dizer que recebeu uma descrição. Se não der para saber, pergunte de forma curta e simpática como pode ajudar. NUNCA confirme pagamento, pedido ou reserva a partir de uma foto ou comprovante: agradeça e diga que a equipe vai conferir. Não afirme que o produto da foto é da casa se as informações do negócio não confirmarem.";
+const AGRADECIMENTOS_DE_STORY = [
+  "Obrigado por marcar a gente no seu story! 💛",
+  "Adoramos ver a gente no seu story, obrigado pelo carinho! 💛",
+  "Que alegria aparecer no seu story, muito obrigado! 💛",
+];
+
+/** Foto, menção em story ou mídia que não deu pra entender. Só chega aqui sem pausa ativa e fora
+ * do fluxo de reserva (áudio transcrito nem passa por aqui: já virou texto). */
+async function responderMidia(
+  admin: Admin,
+  conta: Conta,
+  idDoCliente: string,
+  midia: MidiaRecebida
+): Promise<{ tipo: TipoRespostaAtendimento; texto: string | null }> {
+  const silencio = { tipo: "sem_resposta" as const, texto: null };
+  const [{ data: config }, { data: reservaEmAndamento }] = await Promise.all([
+    admin.from("chatbot_account_settings").select("chatbot_direct_habilitado").eq("account_id", conta.id).maybeSingle(),
+    admin
+      .from("chatbot_conversations")
+      .select("id")
+      .eq("account_id", conta.id)
+      .eq("instagram_scoped_id", idDoCliente)
+      .gte("atualizado_em", new Date(Date.now() - 60 * 60 * 1000).toISOString())
+      .limit(1)
+      .maybeSingle(),
+  ]);
+
+  if (midia.tipo === "ilegivel") {
+    // No meio da reserva também vale: a pessoa pode ter respondido a pergunta por áudio.
+    if (config?.chatbot_direct_habilitado === false && !reservaEmAndamento) return silencio;
+    if (midia.rotulo === "foto" && reservaEmAndamento) return silencio;
+    const texto =
+      midia.rotulo === "áudio"
+        ? "Não consegui entender o seu áudio por aqui. Pode me escrever, por favor?"
+        : "Não consegui abrir a sua foto por aqui. Pode me contar por escrito como posso ajudar?";
+    await enviarMensagemDirect(conta.access_token, idDoCliente, texto);
+    return { tipo: "midia", texto };
+  }
+
+  if (config?.chatbot_direct_habilitado === false || reservaEmAndamento) return silencio;
+
+  if (midia.tipo === "mencao_story") {
+    // Quem posta vários stories seguidos recebe um agradecimento só.
+    const { data: jaAgradeceu, error } = await admin
+      .from("chatbot_atendimentos")
+      .select("id")
+      .eq("account_id", conta.id)
+      .eq("instagram_scoped_id", idDoCliente)
+      .eq("tipo_resposta", "midia")
+      .in("resposta_enviada", AGRADECIMENTOS_DE_STORY)
+      .gte("criado_em", new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString())
+      .limit(1)
+      .maybeSingle();
+    if (error || jaAgradeceu) return silencio;
+    const texto = AGRADECIMENTOS_DE_STORY[Math.floor(Math.random() * AGRADECIMENTOS_DE_STORY.length)];
+    await enviarMensagemDirect(conta.access_token, idDoCliente, texto);
+    return { tipo: "midia", texto };
+  }
+
+  // Junta com o que a pessoa escrever logo depois da foto ("quanto custa esse?").
+  const texto = await agruparMensagensRapidas(admin, conta.id, idDoCliente, `${INICIO_DA_FOTO} ${midia.descricao.replace(/\s+/g, " ")}]`);
+  if (texto === null) return silencio;
+  const resposta = await responderComGemini(admin, conta, idDoCliente, texto, { falharSeVazio: true });
+  return resposta ? { tipo: "gemini", texto: resposta } : silencio;
 }
 
 /**
@@ -249,7 +327,9 @@ export async function responderComGemini(
   admin: Admin,
   conta: Conta,
   idDoCliente: string,
-  textoDaMensagem: string
+  textoDaMensagem: string,
+  // `falharSeVazio`: Gemini fora do ar vira erro (a mensagem fica na fila e é tentada de novo).
+  opcoes: { falharSeVazio?: boolean } = {}
 ): Promise<string | null> {
   const { data: config, error: erroAoBuscarConfig } = await admin
     .from("chatbot_account_settings")
@@ -362,6 +442,7 @@ export async function responderComGemini(
     instrucaoSobreReserva,
     instrucaoSobreContinuidade,
     instrucaoSobreLinks,
+    textoDaMensagem.includes(INICIO_DA_FOTO) ? INSTRUCAO_SOBRE_FOTO : null,
   ]
     .filter(Boolean)
     .join("\n\n");
@@ -370,6 +451,7 @@ export async function responderComGemini(
   const respostaGerada = await gerarRespostaComGemini(promptDoSistema, textoDaMensagem, historico);
 
   if (!respostaGerada) {
+    if (opcoes.falharSeVazio) throw new Error("Gemini não respondeu a tempo.");
     return null;
   }
 

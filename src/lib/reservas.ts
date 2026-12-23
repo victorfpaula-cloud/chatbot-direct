@@ -5,6 +5,7 @@ import {
   enviarMensagemComBotoes,
 } from "@/lib/metaMessaging";
 import { adicionarLinhaNaPlanilha } from "@/lib/googleSheets";
+import { encerrarEspera, entrarNaListaDeEspera, interpretarRespostaDaEspera } from "@/lib/listaDeEspera";
 import { notificarNovaReserva, notificarLotacaoAtingida, notificarLotacaoParcial } from "@/lib/notificacoesAdmin";
 
 // Etapa 6 — fluxo de reserva com estado: a conta responde normal (palavra-chave, Gemini) até
@@ -29,6 +30,8 @@ const RESERVA_PERIODO_ALMOCO = "RESERVA_PERIODO_ALMOCO";
 const RESERVA_PERIODO_JANTAR = "RESERVA_PERIODO_JANTAR";
 const RESERVA_CONFIRMAR_SIM = "RESERVA_CONFIRMAR_SIM";
 const RESERVA_CONFIRMAR_NAO = "RESERVA_CONFIRMAR_NAO";
+const RESERVA_ESPERA_SIM = "RESERVA_ESPERA_SIM";
+const RESERVA_ESPERA_NAO = "RESERVA_ESPERA_NAO";
 
 // Modo "horário livre" (pedido do Victor, 19/10/2026 — primeiro cliente com essas regras: aceita
 // reserva pro mesmo dia até mais tarde, e quem reserva digita o horário, não escolhe só Almoço ou
@@ -285,6 +288,16 @@ export async function processarMensagemDeReserva(
 
   if (conversa?.fluxo_atual === "reserva") {
     if (!textoDaMensagem && !payloadDoBotao) return false;
+    // Oferta da lista de espera sem sim nem não: a pessoa mudou de assunto, o atendimento normal responde.
+    if (
+      conversa.etapa_atual === "lista_espera" &&
+      payloadDoBotao !== RESERVA_ESPERA_SIM &&
+      payloadDoBotao !== RESERVA_ESPERA_NAO &&
+      interpretarRespostaDaEspera(textoDaMensagem) === null
+    ) {
+      await encerrarConversa(admin, conversa.id);
+      return false;
+    }
     await continuarFluxo(admin, conta, idDoCliente, conversa, textoDaMensagem, payloadDoBotao);
     return true;
   }
@@ -391,12 +404,22 @@ async function continuarFluxoDeAlteracao(
   }
 
   const dados = conversa.dados_coletados ?? {};
-  const { error: erroAoAtualizar } = await admin
-    .from("chatbot_reservations")
-    .update({ quantidade_pessoas: novaQuantidade })
-    .eq("id", dados.reservaId);
+  const [{ data: config }, { data: reserva }] = await Promise.all([
+    buscarConfig(admin, conta.id),
+    admin.from("chatbot_reservations").select("periodo").eq("id", dados.reservaId).maybeSingle(),
+  ]);
+  const diaInteiro = config?.reserva_modo === "horario";
+  const { data: resultado, error: erroAoAtualizar } = await admin
+    .rpc("chatbot_alterar_pessoas_da_reserva", {
+      p_reserva_id: dados.reservaId,
+      p_account_id: conta.id,
+      p_pessoas: novaQuantidade,
+      p_limite: limiteMaximoDoPeriodo(config, diaInteiro ? undefined : reserva?.periodo ?? undefined) ?? null,
+      p_dia_inteiro: diaInteiro,
+    })
+    .maybeSingle<{ situacao: "ok" | "lotado" | "nao_encontrada"; anterior: number | null }>();
 
-  if (erroAoAtualizar) {
+  if (erroAoAtualizar || !resultado) {
     console.error("Falha ao atualizar quantidade de pessoas da reserva:", erroAoAtualizar);
     await enviarMensagemDirect(
       conta.access_token,
@@ -406,8 +429,19 @@ async function continuarFluxoDeAlteracao(
     return;
   }
 
-  const quantidadeAnterior = dados.quantidadeAtual ?? novaQuantidade;
-  await ajustarTotalAcumulado(admin, conta.id, 0, novaQuantidade - quantidadeAnterior);
+  if (resultado.situacao !== "ok") {
+    await enviarMensagemDirect(
+      conta.access_token,
+      idDoCliente,
+      resultado.situacao === "lotado"
+        ? `Não temos mais lugares pra ${novaQuantidade} pessoas nesse dia. Sua reserva continua valendo pra ${resultado.anterior} pessoa(s).`
+        : "Não encontrei mais essa reserva por aqui. Se quiser fazer uma nova, é só chamar."
+    );
+    await encerrarConversa(admin, conversa.id);
+    return;
+  }
+
+  await ajustarTotalAcumulado(admin, conta.id, 0, novaQuantidade - (resultado.anterior ?? novaQuantidade));
 
   await enviarMensagemDirect(
     conta.access_token,
@@ -643,6 +677,7 @@ async function continuarFluxo(
   // sair a não ser esperar o fluxo expirar sozinho (1h) ou terminar à força.
   if (
     conversa.etapa_atual !== "confirmacao" &&
+    conversa.etapa_atual !== "lista_espera" &&
     !payloadDoBotao &&
     ehPedidoDeCancelamento(textoDaMensagem)
   ) {
@@ -868,7 +903,10 @@ async function continuarFluxo(
             config?.reserva_mensagem_limite_maximo?.trim() ||
             "Nossas reservas do dia já estão encerradas porque todas as mesas já foram preenchidas. Nosso atendimento será apenas por ordem de chegada.";
           await enviarMensagemDirect(conta.access_token, idDoCliente, mensagem);
-          await encerrarConversa(admin, conversa.id);
+          dados.quantidade_pessoas = quantidade;
+          if (!(await oferecerListaDeEspera(admin, conta, idDoCliente, conversa.id, dados, config))) {
+            await encerrarConversa(admin, conversa.id);
+          }
           return;
         }
       }
@@ -948,11 +986,59 @@ async function continuarFluxo(
           "Sem problema, fica pra próxima! Se quiser reservar depois, é só chamar de novo.";
         await enviarMensagemDirect(conta.access_token, idDoCliente, mensagemRecusada);
         await encerrarConversa(admin, conversa.id);
+        if (dados.da_lista_espera) await encerrarEspera(admin, conta.id, idDoCliente, dados.data_reserva, "desistiu");
         return;
       }
 
-      await finalizarReserva(admin, conta, idDoCliente, dados);
+      const resultado = await finalizarReserva(admin, conta, idDoCliente, dados);
+      if (resultado.lotado && (await oferecerListaDeEspera(admin, conta, idDoCliente, conversa.id, dados, resultado.config))) {
+        return;
+      }
       await encerrarConversa(admin, conversa.id);
+      return;
+    }
+
+    case "lista_espera": {
+      const quer =
+        payloadDoBotao === RESERVA_ESPERA_SIM
+          ? true
+          : payloadDoBotao === RESERVA_ESPERA_NAO
+            ? false
+            : interpretarRespostaDaEspera(textoDaMensagem);
+
+      if (!quer) {
+        await enviarMensagemDirect(conta.access_token, idDoCliente, "Tudo bem! Se quiser reservar pra outro dia, é só chamar.");
+        await encerrarConversa(admin, conversa.id);
+        await encerrarEspera(admin, conta.id, idDoCliente, dados.data_reserva, "desistiu");
+        return;
+      }
+
+      if (!dados.whatsapp) {
+        await atualizarEtapa(admin, conversa.id, "lista_espera_whatsapp", dados);
+        await enviarMensagemDirect(
+          conta.access_token,
+          idDoCliente,
+          "Combinado! Qual o seu WhatsApp, com DDD? Se eu não conseguir te chamar por aqui, a equipe te avisa por lá."
+        );
+        return;
+      }
+
+      await concluirEntradaNaEspera(admin, conta, idDoCliente, conversa.id, dados);
+      return;
+    }
+
+    case "lista_espera_whatsapp": {
+      const whatsapp = textoDaMensagem?.trim();
+      if (!whatsapp || whatsapp.replace(/\D/g, "").length < 8) {
+        await enviarMensagemDirect(
+          conta.access_token,
+          idDoCliente,
+          "Não consegui entender — pode mandar o número de WhatsApp, com DDD?" + SUGESTAO_DE_CANCELAR
+        );
+        return;
+      }
+      dados.whatsapp = whatsapp;
+      await concluirEntradaNaEspera(admin, conta, idDoCliente, conversa.id, dados);
       return;
     }
 
@@ -965,7 +1051,120 @@ async function continuarFluxo(
   }
 }
 
-async function finalizarReserva(admin: Admin, conta: Conta, idDoCliente: string, dados: any) {
+/** "4 pessoa(s), dia 27/12/2026, jantar" (ou o horário, no modo livre). */
+export function resumoDaReserva(dados: any): string {
+  const periodo = dados.periodo === "almoco" ? "almoço" : dados.periodo;
+  return `${dados.quantidade_pessoas} pessoa(s), dia ${dados.data_reserva_br}${periodo ? `, ${periodo}` : ""}`;
+}
+
+/** Período lotado: oferece aviso se abrir vaga. Devolve false quando não cabe oferecer. */
+async function oferecerListaDeEspera(
+  admin: Admin,
+  conta: Conta,
+  idDoCliente: string,
+  conversaId: string,
+  dados: any,
+  config: any
+): Promise<boolean> {
+  if (!config || config.reserva_lista_espera_habilitada === false || !dados.data_reserva) return false;
+  const limite = limiteMaximoDoPeriodo(config, config.reserva_modo === "horario" ? undefined : dados.periodo);
+  // Grupo maior que a casa inteira: nunca abriria vaga.
+  if (typeof limite !== "number" || !cabeNoLimite(0, dados.quantidade_pessoas, limite)) return false;
+
+  await atualizarEtapa(admin, conversaId, "lista_espera", dados);
+  await enviarMensagemComBotoes(conta.access_token, idDoCliente, "Se abrir uma vaga nesse dia, quer que eu te avise?", [
+    { titulo: "Sim, me avise", payload: RESERVA_ESPERA_SIM },
+    { titulo: "Não, obrigado", payload: RESERVA_ESPERA_NAO },
+  ]);
+  return true;
+}
+
+async function concluirEntradaNaEspera(admin: Admin, conta: Conta, idDoCliente: string, conversaId: string, dados: any) {
+  const entrou = await entrarNaListaDeEspera(admin, conta.id, idDoCliente, dados);
+  await enviarMensagemDirect(
+    conta.access_token,
+    idDoCliente,
+    entrou
+      ? `Pronto, você está na lista de espera: ${resumoDaReserva(dados)}. Se abrir uma vaga, a gente te avisa. Ainda não é uma reserva confirmada, tá?`
+      : "Deu um probleminha aqui pra te colocar na lista — pode tentar de novo em alguns minutos?"
+  );
+  await encerrarConversa(admin, conversaId);
+}
+
+const TEXTO_DE_RESERVA_PARADA =
+  "Oi! Sua reserva ficou pela metade por aqui. Se ainda quiser, é só responder abaixo que eu termino pra você. Se mudou de ideia, pode ignorar esta mensagem. 😊";
+
+/**
+ * Lembrete único pra quem parou no meio da reserva: repete a pergunta em que a pessoa estava.
+ * `reivindicar` roda logo antes do envio e devolve false se a pessoa respondeu nesse meio tempo.
+ */
+export async function lembrarReservaParada(
+  admin: Admin,
+  conta: Conta,
+  idDoCliente: string,
+  conversa: { etapa_atual: string; dados_coletados: any },
+  reivindicar: () => Promise<boolean>
+): Promise<boolean> {
+  const { data: config } = await buscarConfig(admin, conta.id);
+  if (!config?.reserva_habilitada || config.reserva_pausa_ativa || config.reserva_recuperacao_habilitada === false) return false;
+
+  const dados = conversa.dados_coletados ?? {};
+  if (dados.data_reserva && !dataAindaAceitaReserva(config, dados.data_reserva, dados.periodo)) return false;
+
+  const token = conta.access_token;
+  const perguntas: Record<string, () => Promise<unknown>> = {
+    data: () =>
+      perguntarData(
+        conta,
+        idDoCliente,
+        config.reserva_cutoff_horario ?? null,
+        config.reserva_msg_pergunta_data,
+        config.reserva_datas_bloqueadas,
+        config.reserva_modo !== "horario" ? config.reserva_dias_fechados ?? null : null
+      ),
+    data_customizada: () => enviarMensagemDirect(token, idDoCliente, "Pra qual data você quer reservar? Pode escrever tipo 15/09."),
+    horario_livre: () => perguntarHorarioLivre(conta, idDoCliente, config.reserva_msg_pergunta_periodo),
+    periodo: () => perguntarPeriodo(conta, idDoCliente, config.reserva_msg_pergunta_periodo, periodosHabilitadosDaConta(config)),
+    pessoas: () =>
+      enviarMensagemDirect(token, idDoCliente, config.reserva_msg_pergunta_pessoas?.trim() || "Pra quantas pessoas é a reserva?"),
+    whatsapp: () =>
+      enviarMensagemDirect(token, idDoCliente, config.reserva_msg_pergunta_whatsapp?.trim() || "Qual o melhor WhatsApp pra contato?"),
+    confirmacao: () => pedirConfirmacao(conta, idDoCliente, dados),
+  };
+  const perguntar = perguntas[conversa.etapa_atual];
+  if (!perguntar || !(await reivindicar())) return false;
+
+  await enviarMensagemDirect(token, idDoCliente, TEXTO_DE_RESERVA_PARADA);
+  await perguntar();
+  return true;
+}
+
+export async function pedirConfirmacao(conta: Conta, idDoCliente: string, dados: any) {
+  await enviarMensagemComBotoes(conta.access_token, idDoCliente, `${resumoDaReserva(dados)}. Posso confirmar?`, [
+    { titulo: "Sim, confirmar", payload: RESERVA_CONFIRMAR_SIM },
+    { titulo: "Não, cancelar", payload: RESERVA_CONFIRMAR_NAO },
+  ]);
+}
+
+/** O dia não passou, não está bloqueado/fechado e, se for hoje, ainda dá tempo de reservar. */
+export function dataAindaAceitaReserva(config: any, dataISO: string, periodo?: string | null): boolean {
+  const agora = agoraEmSaoPaulo();
+  const hoje = paraISO(agora);
+  if (dataISO < hoje) return false;
+  if (estaBloqueada(dataISO, config?.reserva_datas_bloqueadas) || diaFechadoNoModoPeriodo(config, dataISO)) return false;
+  if (dataISO > hoje) return true;
+  if (passouDoCutoff(config?.reserva_cutoff_horario ?? null, agora.hora, agora.minuto)) return false;
+  if (periodo === "almoco") return agora.hora < 14;
+  if (periodo && /^\d{2}:\d{2}$/.test(periodo)) return minutosDoDia(periodo) > agora.hora * 60 + agora.minuto;
+  return agora.hora < 20;
+}
+
+async function finalizarReserva(
+  admin: Admin,
+  conta: Conta,
+  idDoCliente: string,
+  dados: any
+): Promise<{ lotado: boolean; config: any }> {
   const resultado = await prepararConfirmacaoDeReserva(admin, conta.id, {
     nome: dados.nome ?? null,
     username: dados.username ?? null,
@@ -985,6 +1184,8 @@ async function finalizarReserva(admin: Admin, conta: Conta, idDoCliente: string,
   if (resultado.ok && resultado.reservaId) {
     await sincronizarComPlanilha(admin, resultado.config, resultado.reservaId, dados);
   }
+  if (resultado.ok) await encerrarEspera(admin, conta.id, idDoCliente, dados.data_reserva, "atendida");
+  return { lotado: Boolean(resultado.lotado), config: resultado.config };
 }
 
 /**
@@ -1011,7 +1212,7 @@ export async function prepararConfirmacaoDeReserva(
     quantidade_pessoas: number;
     whatsapp: string | null;
   }
-): Promise<{ ok: boolean; mensagem: string; reservaId?: string; config: any }> {
+): Promise<{ ok: boolean; mensagem: string; reservaId?: string; config: any; lotado?: boolean }> {
   const { data: config } = await buscarConfig(admin, accountId);
 
   // Último cinto de segurança contra reserva com data passada — a reserva externa (/api/r/[slug]/
@@ -1034,47 +1235,36 @@ export async function prepararConfirmacaoDeReserva(
   // somaPessoasReservadas somar o dia inteiro, sem filtrar por periodo.
   const modoHorarioLivre = config?.reserva_modo === "horario";
 
-  // Confere a capacidade de novo aqui, bem antes de gravar — o cliente pode ter levado minutos
-  // entre a pergunta da quantidade e essa confirmação final, e outra pessoa pode ter confirmado
-  // uma reserva pro mesmo dia+período nesse meio tempo. Sem essa segunda checagem, dava pra
-  // estourar o limite combinando duas reservas que passaram cada uma na checagem da etapa
-  // "pessoas" só porque, na hora de cada uma, a outra ainda não tinha sido confirmada.
+  // A lotação é conferida e a reserva gravada na MESMA transação do banco (função
+  // chatbot_confirmar_reserva), um pedido por vez pra cada dia+período: duas confirmações no mesmo
+  // instante, pelo Direct ou pelo link, não passam mais juntas do limite.
   const limiteMaximo = limiteMaximoDoPeriodo(config, modoHorarioLivre ? undefined : dados.periodo ?? undefined);
-  let jaReservado = 0;
-  if (typeof limiteMaximo === "number" && dados.data_reserva && (modoHorarioLivre || dados.periodo)) {
-    jaReservado = await somaPessoasReservadas(
-      admin,
-      accountId,
-      dados.data_reserva,
-      modoHorarioLivre ? null : dados.periodo
-    );
+  const pedido = {
+    p_account_id: accountId,
+    p_data: dados.data_reserva,
+    p_periodo: dados.periodo ?? null,
+    p_pessoas: dados.quantidade_pessoas,
+    p_limite: modoHorarioLivre || dados.periodo ? limiteMaximo ?? null : null,
+    p_dia_inteiro: modoHorarioLivre,
+    p_scoped_id: dados.instagram_scoped_id ?? null,
+    p_nome: dados.nome ?? null,
+    p_username: dados.username ?? null,
+    p_whatsapp: dados.whatsapp ?? null,
+  };
+  const confirmar = () =>
+    admin
+      .rpc("chatbot_confirmar_reserva", pedido)
+      .maybeSingle<{ situacao: "ok" | "lotado" | "repetida"; reserva_id: string | null; ja_reservado: number }>();
 
-    if (!cabeNoLimite(jaReservado, dados.quantidade_pessoas, limiteMaximo)) {
-      const mensagem =
-        config?.reserva_mensagem_limite_maximo?.trim() ||
-        "Nossas reservas do dia já estão encerradas porque todas as mesas já foram preenchidas. Nosso atendimento será apenas por ordem de chegada.";
-      return { ok: false, mensagem, config };
-    }
+  let { data: gravacao, error: erroAoSalvar } = await confirmar();
+  if (erroAoSalvar) {
+    // Repetir é seguro: se a primeira chamada gravou e só a resposta se perdeu, volta "repetida".
+    console.error("Falha ao salvar reserva no banco, tentando de novo:", erroAoSalvar);
+    ({ data: gravacao, error: erroAoSalvar } = await confirmar());
+    if (gravacao?.situacao === "repetida") gravacao.situacao = "ok";
   }
 
-  const { data: reservaSalva, error: erroAoSalvar } = await admin
-    .from("chatbot_reservations")
-    .insert({
-      account_id: accountId,
-      instagram_scoped_id: dados.instagram_scoped_id ?? null,
-      cliente_nome: dados.nome ?? null,
-      cliente_instagram_username: dados.username ?? null,
-      data_reserva: dados.data_reserva ?? null,
-      periodo: dados.periodo ?? null,
-      quantidade_pessoas: dados.quantidade_pessoas ?? null,
-      whatsapp: dados.whatsapp ?? null,
-      confirmado_em: new Date().toISOString(),
-      sheet_sincronizado: false,
-    })
-    .select("id")
-    .single();
-
-  if (erroAoSalvar) {
+  if (erroAoSalvar || !gravacao) {
     console.error("Falha ao salvar reserva no banco:", erroAoSalvar);
     return {
       ok: false,
@@ -1083,6 +1273,22 @@ export async function prepararConfirmacaoDeReserva(
         "Deu um probleminha aqui pra registrar sua reserva — pode tentar de novo em alguns minutos? Se persistir, chama a gente direto.",
     };
   }
+
+  if (gravacao.situacao === "lotado") {
+    const mensagem =
+      config?.reserva_mensagem_limite_maximo?.trim() ||
+      "Nossas reservas do dia já estão encerradas porque todas as mesas já foram preenchidas. Nosso atendimento será apenas por ordem de chegada.";
+    return { ok: false, mensagem, config, lotado: true };
+  }
+
+  const mensagemConfirmada =
+    config?.reserva_msg_confirmada?.trim() ||
+    "Reserva confirmada! Te esperamos por lá. Qualquer mudança, é só chamar por aqui de novo.";
+
+  // Mesmo pedido chegando de novo: a reserva já existe, só confirma pro cliente (sem somar outra vez).
+  if (gravacao.situacao === "repetida") return { ok: true, mensagem: mensagemConfirmada, config };
+
+  const jaReservado = gravacao.ja_reservado;
 
   await ajustarTotalAcumulado(admin, accountId, 1, dados.quantidade_pessoas ?? 0);
   await notificarNovaReserva(admin, accountId, dados.nome ?? null, dados.data_reserva_br ?? null);
@@ -1111,11 +1317,7 @@ export async function prepararConfirmacaoDeReserva(
     }
   }
 
-  const mensagemConfirmada =
-    config?.reserva_msg_confirmada?.trim() ||
-    "Reserva confirmada! Te esperamos por lá. Qualquer mudança, é só chamar por aqui de novo.";
-
-  return { ok: true, mensagem: mensagemConfirmada, reservaId: reservaSalva?.id, config };
+  return { ok: true, mensagem: mensagemConfirmada, reservaId: gravacao.reserva_id ?? undefined, config };
 }
 
 /** Separado de `prepararConfirmacaoDeReserva` de propósito — ver comentário lá em cima. */
@@ -1207,7 +1409,7 @@ export async function buscarConfig(admin: Admin, accountId: string) {
   const resultado = await admin
     .from("chatbot_account_settings")
     .select(
-      "reserva_habilitada, reserva_pausa_ativa, reserva_pausa_mensagem, reserva_regras_texto, reserva_mensagem_limite_maximo, reserva_limite_maximo, reserva_limite_maximo_jantar, reserva_cutoff_horario, google_sheet_id, reserva_msg_inicial, reserva_msg_pergunta_data, reserva_msg_pergunta_periodo, reserva_msg_pergunta_pessoas, reserva_msg_pergunta_whatsapp, reserva_msg_confirmada, reserva_msg_recusada, reserva_datas_bloqueadas, reserva_modo, reserva_horarios, reserva_periodo_almoco_habilitado, reserva_periodo_jantar_habilitado, reserva_dias_fechados"
+      "reserva_habilitada, reserva_pausa_ativa, reserva_pausa_mensagem, reserva_regras_texto, reserva_mensagem_limite_maximo, reserva_limite_maximo, reserva_limite_maximo_jantar, reserva_cutoff_horario, google_sheet_id, reserva_msg_inicial, reserva_msg_pergunta_data, reserva_msg_pergunta_periodo, reserva_msg_pergunta_pessoas, reserva_msg_pergunta_whatsapp, reserva_msg_confirmada, reserva_msg_recusada, reserva_datas_bloqueadas, reserva_modo, reserva_horarios, reserva_periodo_almoco_habilitado, reserva_periodo_jantar_habilitado, reserva_dias_fechados, reserva_recuperacao_habilitada, reserva_lista_espera_habilitada"
     )
     .eq("account_id", accountId)
     .maybeSingle();
@@ -1347,12 +1549,12 @@ export function paraISO({ ano, mes, dia }: DataSimples): string {
   return `${ano}-${String(mes).padStart(2, "0")}-${String(dia).padStart(2, "0")}`;
 }
 
-function paraDataSimplesDeISO(dataISO: string): DataSimples {
+export function paraDataSimplesDeISO(dataISO: string): DataSimples {
   const [ano, mes, dia] = dataISO.split("-").map((v) => parseInt(v, 10));
   return { ano, mes, dia };
 }
 
-function formatarDataBR({ ano, mes, dia }: DataSimples): string {
+export function formatarDataBR({ ano, mes, dia }: DataSimples): string {
   return `${String(dia).padStart(2, "0")}/${String(mes).padStart(2, "0")}/${ano}`;
 }
 

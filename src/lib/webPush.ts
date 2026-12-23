@@ -152,3 +152,18 @@ export async function notificarFalhaBuscaAutomatica(
     url: `/contas/${accountId}/busca`,
   });
 }
+
+/** Abriu lugar pra quem está na lista de espera, mas o bot não pode chamar (mais de 24h sem falar
+ * no Direct, ou a equipe assumiu a conversa): alguém precisa avisar pelo WhatsApp. */
+export async function notificarVagaNaListaDeEspera(
+  admin: Admin,
+  accountId: string,
+  nome: string | null,
+  resumo: string
+): Promise<void> {
+  await enviarPushParaConta(admin, accountId, {
+    titulo: "Abriu vaga na lista de espera",
+    corpo: `Avise ${nome?.trim().split(/\s+/)[0] || "o cliente"} no WhatsApp: ${resumo}`,
+    url: "/reservas",
+  });
+}

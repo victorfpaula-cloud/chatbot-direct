@@ -12,6 +12,7 @@ import { BotaoSair } from "@/app/contas/BotaoSair";
 import { SeletorDeConta } from "./SeletorDeConta";
 import { DiaComCarregamentoSobDemanda } from "./DiaComCarregamentoSobDemanda";
 import { HistoricoSobDemanda } from "./HistoricoSobDemanda";
+import { ListaDeEspera } from "./ListaDeEspera";
 import { NotificacoesPush } from "./NotificacoesPush";
 import { FiltrosDropdown } from "./FiltrosDropdown";
 import {
@@ -857,6 +858,14 @@ export async function PainelDeReservas({
           );
         })}
       </div>
+
+      {contaSelecionada && modo !== "antigas" && (
+        <ListaDeEspera
+          contaIds={modoTodasAsContas ? (todasAsContas ?? []).map((c) => c.id) : [contaSelecionada.id]}
+          hoje={hoje}
+          voltarPara={`/reservas${modo === "futuras" ? "/futuras" : ""}${ehFuncionario ? "" : `?conta=${contaSelecionada.id}`}`}
+        />
+      )}
 
       {/* Nunca no modo "Todos os restaurantes" — o total acumulado é por conta (ver
           /api/reservas/historico), não existe uma soma combinada de todos os restaurantes. */}

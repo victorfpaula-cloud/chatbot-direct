@@ -6,6 +6,8 @@ export const RESPOSTA_POR_TIPO: Record<string, string> = {
   reserva: "Fluxo de reserva",
   palavra_chave: "Palavra-chave",
   gemini: "Gemini (IA)",
+  midia: "Áudio, foto ou story",
+  lead: "Qualificação de lead",
   sem_resposta: "Sem resposta",
 };
 

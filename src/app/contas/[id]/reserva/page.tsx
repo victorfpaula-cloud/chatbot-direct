@@ -39,7 +39,7 @@ export default async function ReservaConfigPage({
   const { data: config } = await admin
     .from("chatbot_account_settings")
     .select(
-      "palavra_chave_reserva, reserva_habilitada, reserva_regras_texto, reserva_limite_normal, reserva_limite_maximo, reserva_limite_maximo_jantar, reserva_mensagem_limite_maximo, reserva_cutoff_horario, reserva_pausa_ativa, reserva_pausa_data, reserva_pausa_mensagem, google_sheet_id, reserva_msg_inicial, reserva_msg_pergunta_data, reserva_msg_pergunta_periodo, reserva_msg_pergunta_pessoas, reserva_msg_pergunta_whatsapp, reserva_msg_confirmada, reserva_msg_recusada, reserva_datas_bloqueadas, palavra_chave_alterar_reserva, alteracao_cutoff_horario, reserva_lembrete_habilitado, reserva_lembrete_horario, reserva_lembrete_mensagem, reserva_admin_whatsapp, reserva_modo, reserva_horarios, reserva_periodo_almoco_habilitado, reserva_periodo_jantar_habilitado, reserva_dias_fechados"
+      "palavra_chave_reserva, reserva_habilitada, reserva_regras_texto, reserva_limite_normal, reserva_limite_maximo, reserva_limite_maximo_jantar, reserva_mensagem_limite_maximo, reserva_cutoff_horario, reserva_pausa_ativa, reserva_pausa_data, reserva_pausa_mensagem, google_sheet_id, reserva_msg_inicial, reserva_msg_pergunta_data, reserva_msg_pergunta_periodo, reserva_msg_pergunta_pessoas, reserva_msg_pergunta_whatsapp, reserva_msg_confirmada, reserva_msg_recusada, reserva_datas_bloqueadas, palavra_chave_alterar_reserva, alteracao_cutoff_horario, reserva_lembrete_habilitado, reserva_lembrete_horario, reserva_lembrete_mensagem, reserva_admin_whatsapp, reserva_modo, reserva_horarios, reserva_periodo_almoco_habilitado, reserva_periodo_jantar_habilitado, reserva_dias_fechados, reserva_recuperacao_habilitada, reserva_lista_espera_habilitada"
     )
     .eq("account_id", params.id)
     .maybeSingle();
@@ -210,6 +210,32 @@ export default async function ReservaConfigPage({
         </div>
         </section>
         <section id="capacidade" className="grid scroll-mt-14 grid-cols-1 items-start gap-4 lg:grid-cols-2">
+        <div className="min-w-0 lg:col-span-2">
+        <div className={CLASSE_SECAO}>
+          <p className={CLASSE_TITULO_SECAO}>Não perder reserva</p>
+          <input type="hidden" name="recuperacao_presente" value="1" />
+          <div className="mt-3 flex flex-col gap-3">
+            <label className="flex items-start gap-2 text-sm text-neutral-200">
+              <input
+                type="checkbox"
+                name="reserva_lista_espera_habilitada"
+                defaultChecked={config?.reserva_lista_espera_habilitada ?? true}
+                className={CLASSE_CHECKBOX}
+              />
+              Lista de espera: quando lotar, o bot oferece avisar se abrir uma vaga
+            </label>
+            <label className="flex items-start gap-2 text-sm text-neutral-200">
+              <input
+                type="checkbox"
+                name="reserva_recuperacao_habilitada"
+                defaultChecked={config?.reserva_recuperacao_habilitada ?? true}
+                className={CLASSE_CHECKBOX}
+              />
+              Lembrar quem parou no meio da reserva (uma mensagem só, das 9h às 22h)
+            </label>
+          </div>
+        </div>
+        </div>
         <div className="min-w-0">
         <div>
           <label className={CLASSE_RÓTULO}>
