@@ -2,6 +2,7 @@ import { criarClienteAdmin } from "@/lib/supabase/admin";
 import { buscarPerfilDoCliente, enviarMensagemDirect } from "@/lib/metaMessaging";
 import { decidirEResponder, type MidiaRecebida } from "@/lib/respostaAutomatica";
 import { registrarAtendimento } from "@/lib/atendimentos";
+import { anotandoRespostas } from "@/lib/respostasEnviadas";
 import { contaTemIgnorados, usernameEstaIgnorado } from "@/lib/ignorados";
 import { encaminharMencaoPraShoppingHub, encaminharMensagemPraShoppingHub } from "@/lib/shoppinghubBridge";
 import { identificarAnexo, lerMidia } from "@/lib/midia";
@@ -222,9 +223,14 @@ export async function processarEventoDeMensagem(admin: Admin, evento: any, fila?
   // porque enquanto alguém está no meio de uma reserva (respondendo data/período/pessoas/
   // WhatsApp/confirmação), toda mensagem nova dessa pessoa precisa ser tratada como resposta da
   // pergunta atual — nunca cair no atendimento normal por engano.
+  const respostas: string[] = [];
   const { tipoResposta, respostaResumo, erroOcorrido } = erroDeMidia
     ? { tipoResposta: "sem_resposta" as const, respostaResumo: null, erroOcorrido: erroDeMidia }
-    : await decidirEResponder(admin, conta, idDoCliente, { ...mensagem, midia });
+    : await anotandoRespostas(respostas, () => decidirEResponder(admin, conta, idDoCliente, { ...mensagem, midia }));
+
+  // Reserva e lead: guarda as mensagens que saíram de verdade, não a descrição do fluxo.
+  const vaiPeloFluxo = tipoResposta === "reserva" || tipoResposta === "lead";
+  const respostaEnviada = vaiPeloFluxo && respostas.length > 0 ? respostas.join("\n\n") : respostaResumo;
 
   // Registro no histórico de atendimentos (melhor esforço — nunca atrasa nem derruba o
   // processamento da mensagem de verdade, mesmo se der algum problema aqui). Falha que ainda vai
@@ -237,7 +243,7 @@ export async function processarEventoDeMensagem(admin: Admin, evento: any, fila?
       mensagemRecebida: descricaoDaMensagemRecebida,
       mensagemRecebidaEm,
       tipoResposta,
-      respostaEnviada: respostaResumo,
+      respostaEnviada,
       status: erroOcorrido ? "erro" : tipoResposta === "sem_resposta" ? "sem_resposta" : "respondido",
       erroDetalhe: erroOcorrido ? String((erroOcorrido as any)?.message ?? erroOcorrido) : null,
     });

@@ -1,5 +1,6 @@
+import { Fragment } from "react";
 import { criarClienteAdmin } from "@/lib/supabase/admin";
-import { dataEmSaoPauloISO } from "@/lib/datas";
+import { hojeEmSaoPauloISO, somarDiasISO } from "@/lib/datas";
 import { DiaDeAtendimentosSobDemanda } from "./DiaDeAtendimentosSobDemanda";
 
 export const dynamic = "force-dynamic";
@@ -24,6 +25,8 @@ function formatarCabecalhoDoDia(dataISO: string): string {
   return primeiraLetraMaiuscula(formatado);
 }
 
+const STATUS = ["respondido", "erro", "sem_resposta"] as const;
+
 export default async function AtendimentosPage({
   params,
   searchParams,
@@ -32,37 +35,24 @@ export default async function AtendimentosPage({
   searchParams: { status?: string };
 }) {
   const admin = criarClienteAdmin();
-  const filtroDeStatus = searchParams.status;
+  const filtroDeStatus = STATUS.find((valor) => valor === searchParams.status);
 
-  // Consulta leve: só criado_em + instagram_scoped_id, pra montar o cabeçalho de cada dia
-  // (contagem de mensagens, pessoas únicas atendidas) sem baixar mensagem/resposta/erro_detalhe de
-  // cada atendimento — o detalhe de um dia só é buscado (via /api/atendimentos/dia) quando a
-  // pessoa abre o dropdown daquele dia, ver DiaDeAtendimentosSobDemanda.tsx. `status` não precisa
-  // vir aqui — o filtro abaixo já filtra na query, não precisa reler o campo depois.
-  let consultaLeve = admin
-    .from("chatbot_atendimentos")
-    .select("criado_em, instagram_scoped_id")
-    .eq("account_id", params.id);
+  // O banco conta e devolve uma linha por dia: baixar as mensagens pra contar aqui cortava em
+  // 1.000, e na conta mais movimentada dias inteiros sumiam. O detalhe de um dia só é buscado
+  // (/api/atendimentos/dia) quando a pessoa abre o dropdown, ver DiaDeAtendimentosSobDemanda.tsx.
+  // "Atendimentos" = pessoas ÚNICAS naquele dia (mesmo critério do card de /contas); uma pessoa
+  // pode mandar várias mensagens no mesmo dia.
+  const { data, error } = await admin.rpc("chatbot_atendimentos_por_dia", {
+    p_account_id: params.id,
+    p_status: filtroDeStatus ?? null,
+  });
+  if (error) throw new Error(`Falha ao buscar os atendimentos por dia: ${error.message}`);
+  const dias = (data ?? []) as { dia: string; mensagens: number; pessoas: number }[];
 
-  if (filtroDeStatus === "respondido" || filtroDeStatus === "erro" || filtroDeStatus === "sem_resposta") {
-    consultaLeve = consultaLeve.eq("status", filtroDeStatus);
-  }
-
-  const { data: leve } = await consultaLeve;
-
-  // "Atendimentos" = pessoas ÚNICAS atendidas naquele dia (mesmo critério já usado no card de
-  // /contas: "X clientes respondidos hoje") — diferente de "mensagens", que é a contagem de
-  // linhas em si (uma pessoa pode mandar várias mensagens no mesmo dia).
-  const porDia = new Map<string, { totalMensagens: number; pessoasUnicas: Set<string> }>();
-  for (const linha of leve ?? []) {
-    const dia = dataEmSaoPauloISO(linha.criado_em);
-    const atual = porDia.get(dia) ?? { totalMensagens: 0, pessoasUnicas: new Set<string>() };
-    atual.totalMensagens += 1;
-    atual.pessoasUnicas.add(linha.instagram_scoped_id);
-    porDia.set(dia, atual);
-  }
-
-  const diasOrdenados = Array.from(porDia.keys()).sort().reverse();
+  // Passados 30 dias só ficam as conversas de reserva (1 ano, ver a limpeza em
+  // supabase/migracoes/2026-12-25-conversas-de-reserva.sql).
+  const inicioDosUltimos30Dias = somarDiasISO(hojeEmSaoPauloISO(), -30);
+  const primeiroDiaAntigo = dias.find((d) => d.dia < inicioDosUltimos30Dias)?.dia;
 
   const filtros: { valor: string | undefined; rotulo: string }[] = [
     { valor: undefined, rotulo: "Todos" },
@@ -75,10 +65,9 @@ export default async function AtendimentosPage({
     <div>
       <h2 className="text-xl font-semibold text-neutral-50">Atendimentos</h2>
       <p className="mt-1.5 text-sm text-neutral-400">
-        Histórico de mensagens recebidas nessa conta, agrupado por dia — abre um dia pra carregar
-        os atendimentos daquele dia (agrupados por cliente), sem baixar o histórico inteiro de
-        cara. Cada atendimento mostra o que o bot fez em resposta — se respondeu, se deu erro, ou
-        se ficou em silêncio (nenhuma palavra-chave bateu e o Gemini não está configurado).
+        O que os clientes escreveram e o que o bot respondeu, dia por dia. As conversas ficam
+        guardadas por 30 dias, e as de reserva por 1 ano. Os números de cada mês ficam pra sempre
+        em Relatórios.
       </p>
 
       <div className="mt-4 flex flex-wrap gap-2">
@@ -104,15 +93,16 @@ export default async function AtendimentosPage({
         })}
       </div>
 
-      {diasOrdenados.length === 0 ? (
+      {dias.length === 0 ? (
         <p className="mt-6 text-sm text-neutral-500">Nenhum atendimento registrado ainda.</p>
       ) : (
         <div className="mt-4 flex flex-col gap-3">
-          {diasOrdenados.map((dia) => {
-            const resumo = porDia.get(dia)!;
-            return (
+          {dias.map(({ dia, mensagens, pessoas }) => (
+            <Fragment key={dia}>
+              {dia === primeiroDiaAntigo && (
+                <p className="mt-3 text-xs text-neutral-500">Daqui pra trás, só as conversas de reserva.</p>
+              )}
               <DiaDeAtendimentosSobDemanda
-                key={dia}
                 contaId={params.id}
                 data={dia}
                 status={filtroDeStatus}
@@ -140,17 +130,17 @@ export default async function AtendimentosPage({
                           "153 mensagens" empurram o texto pra larguras diferentes em cada linha,
                           e as datas ficam desalinhadas entre um dia e outro. */}
                       <span className="flex w-[104px] items-center justify-center whitespace-nowrap rounded-lg border border-white/10 bg-white/[0.04] px-2 py-1 [backdrop-filter:blur(10px)] [-webkit-backdrop-filter:blur(10px)]">
-                        {resumo.pessoasUnicas.size} {resumo.pessoasUnicas.size === 1 ? "atendimento" : "atendimentos"}
+                        {pessoas} {pessoas === 1 ? "atendimento" : "atendimentos"}
                       </span>
                       <span className="flex w-[104px] items-center justify-center whitespace-nowrap rounded-lg border border-white/10 bg-white/[0.04] px-2 py-1 [backdrop-filter:blur(10px)] [-webkit-backdrop-filter:blur(10px)]">
-                        {resumo.totalMensagens} {resumo.totalMensagens === 1 ? "mensagem" : "mensagens"}
+                        {mensagens} {mensagens === 1 ? "mensagem" : "mensagens"}
                       </span>
                     </span>
                   </div>
                 }
               />
-            );
-          })}
+            </Fragment>
+          ))}
         </div>
       )}
     </div>

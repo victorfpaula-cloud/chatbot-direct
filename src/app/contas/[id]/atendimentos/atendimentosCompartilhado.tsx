@@ -114,7 +114,7 @@ export function CartaoDeAtendimento({ atendimento }: { atendimento: Atendimento 
       </p>
 
       {atendimento.status === "respondido" && (
-        <p className="mt-1 break-words text-neutral-400">
+        <p className="mt-1 whitespace-pre-line break-words text-neutral-400">
           <span className="text-neutral-500">Resposta enviada: </span>
           {atendimento.resposta_enviada || (
             // Atendimento de antes da migração pra API oficial (26/08–12/09/2026): quem mandava a

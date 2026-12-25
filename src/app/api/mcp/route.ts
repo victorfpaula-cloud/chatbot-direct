@@ -14,10 +14,11 @@ const INSTRUCOES =
   "Chatbot Direct / AutoMesa (bots de Instagram Direct e reservas dos restaurantes). Você tem acesso livre a tudo, " +
   "exceto excluir conta, que não existe aqui. Comece por resumo_geral ou listar_contas. " +
   "Fechamentos: marque reserva_dias_fechados (dias da semana) e reserva_datas_bloqueadas (datas); o bot passa a dizer que está fechado, " +
-  "acima da base de conhecimento, em qualquer conta, mesmo sem Reserva ligada. Horário especial por data ainda não existe: escreva na base de conhecimento. " +
+  "acima da base de conhecimento, em qualquer conta, mesmo sem Reserva ligada, e avisa sozinho quando hoje ou amanhã não abre. Horário especial por data ainda não existe: escreva na base de conhecimento. " +
   "As datas de fim de ano já estão configuradas conta por conta: só mude se o administrador pedir. " +
   "Antes de criar ou mudar reserva, confira ver_vagas: criar_reserva não barra lotação. Ela já avisa a equipe, soma no total e vai para a planilha. " +
   "Reserva excluída por engano volta com restaurar_reserva. atualizar_configuracoes altera só os campos enviados e devolve os valores anteriores. " +
+  "Histórico: as conversas ficam 30 dias e as de reserva 1 ano (listar_atendimentos); os números de cada mês ficam para sempre (ver_resumo_mensal). " +
   "Para melhorar a base de conhecimento, veja listar_atendimentos e procure respostas do tipo 'não tenho essa informação'. " +
   "O bot divide sozinho respostas longas. Ele ouve áudio (vira texto e pode até abrir uma reserva), olha foto e agradece marcação em story " +
   "(midia_direct_habilitada); vídeo, figurinha e post compartilhado ficam sem resposta. Mensagem que falha é tentada de novo sozinha (ver_mensagens_na_fila). " +
@@ -41,7 +42,7 @@ async function tratar(msg: any, chave: Chave) {
       return { jsonrpc: "2.0", id, result: {
         protocolVersion: VERSOES.includes(pedida) ? pedida : VERSOES[0],
         capabilities: { tools: { listChanged: false } },
-        serverInfo: { name: "chatbot-direct", version: "1.2.0" },
+        serverInfo: { name: "chatbot-direct", version: "1.3.0" },
         instructions: INSTRUCOES,
       } };
     }

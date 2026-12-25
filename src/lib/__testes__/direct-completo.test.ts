@@ -10,9 +10,11 @@ let gemini: (corpo: any) => string | null;
 let clienteFalso: any;
 
 vi.mock("@/lib/supabase/admin", () => ({ criarClienteAdmin: () => clienteFalso }));
-vi.mock("@/lib/metaMessaging", () => {
+vi.mock("@/lib/metaMessaging", async () => {
+  const { anotarResposta } = await import("@/lib/respostasEnviadas");
   const registrar = (cliente: string, texto: string) => {
     enviadas.push(texto);
+    anotarResposta(texto);
     banco.chatbot_direct_mids_enviados.push({ mid: `b${enviadas.length}`, cliente_id: cliente, enviado_em: new Date().toISOString() });
   };
   return {
@@ -236,6 +238,22 @@ describe("mensagem não se perde", () => {
     const e = evento({ text: "oi" });
     await mandar(e); await mandar(e);
     expect(enviadas).toHaveLength(1);
+  });
+});
+
+describe("histórico de atendimentos", () => {
+  it("reserva guarda as mensagens que o cliente recebeu", async () => {
+    banco.chatbot_account_settings[0].reserva_msg_inicial = "Oi! Vamos reservar sua mesa.";
+    await mandar(evento({ text: "quero reserva" }));
+    expect(enviadas).toHaveLength(2);
+    expect(ultimo()).toMatchObject({ tipo_resposta: "reserva", resposta_enviada: enviadas.join("\n\n") });
+    expect(ultimo().resposta_enviada).toMatch(/Pra qual dia.*Hoje/s);
+  });
+  it("palavra-chave e Gemini continuam como eram", async () => {
+    await mandar(evento({ text: "cardápio" }));
+    expect(ultimo()).toMatchObject({ tipo_resposta: "palavra_chave", resposta_enviada: "LINK DO CARDÁPIO" });
+    await mandar(evento({ text: "vocês têm estacionamento?" }));
+    expect(ultimo()).toMatchObject({ tipo_resposta: "gemini", resposta_enviada: "resposta do gemini" });
   });
 });
 

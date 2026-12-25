@@ -167,7 +167,7 @@ export const FERRAMENTAS: Ferramenta[] = [
       if (p.ate) q = q.lte("data_reserva", p.ate);
       return ok(await q);
     } },
-  { name: "listar_atendimentos", escrita: false, description: "Últimos atendimentos do bot no Direct (mensagem recebida, resposta, status).",
+  { name: "listar_atendimentos", escrita: false, description: "Últimos atendimentos do bot no Direct (mensagem recebida, resposta, status). Desde 25/12/2026 as reservas mostram o que o bot escreveu de verdade. Conversas de reserva ficam 1 ano; as outras, 30 dias.",
     inputSchema: obj({ account_id: uuid, limite: limite(50) }),
     executar: async (a, p) => {
       let q = a.from("chatbot_atendimentos").select("id, account_id, cliente_nome, cliente_username, mensagem_recebida, tipo_resposta, resposta_enviada, status, erro_detalhe, criado_em")
@@ -242,6 +242,9 @@ export const FERRAMENTAS: Ferramenta[] = [
   { name: "ver_relatorio", escrita: false, description: "Relatório da conta (o mesmo enviado por e-mail) dos últimos 7, 15 ou 30 dias.",
     inputSchema: obj({ account_id: uuid, dias: { type: "number", enum: [7, 15, 30] } }, ["account_id"]),
     executar: async (a, p) => montarRelatorio(a, p.account_id, ultimosDiasEmSaoPauloISO(periodoDoRelatorio(p.dias))) },
+  { name: "ver_resumo_mensal", escrita: false, description: "Números de cada mês de uma conta, que ficam guardados mesmo depois que as conversas saem: pessoas diferentes, mensagens, erros, o que foi respondido por IA, reserva ou palavra-chave, e reservas confirmadas. Começa em 24/11/2026; o mês atual vai até ontem.",
+    inputSchema: obj({ account_id: uuid }, ["account_id"]),
+    executar: async (a, p) => ok(await a.from("chatbot_resumo_mensal").select("*").eq("account_id", p.account_id).order("mes", { ascending: false })) },
   { name: "ver_cardapio", escrita: false, description: "Cardápio digital completo da conta: categorias, produtos, destaques e adicionais, com os ids usados em acao_cardapio.",
     inputSchema: obj({ account_id: uuid }, ["account_id"]),
     executar: async (_a, p) => {

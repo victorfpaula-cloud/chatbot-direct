@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { criarClienteAdmin } from "@/lib/supabase/admin";
 import { dividirMensagemLonga } from "@/lib/dividirMensagem";
+import { anotarResposta } from "@/lib/respostasEnviadas";
 
 const GRAPH_API_VERSION = "v21.0";
 
@@ -76,6 +77,7 @@ async function enviarUmaMensagemDirect(
     );
   }
 
+  anotarResposta(texto);
   await registrarMidEnviado(resposta, igsidDoCliente);
 }
 
@@ -161,6 +163,10 @@ export async function enviarMensagemComBotoes(
     );
   }
 
+  anotarResposta(
+    texto,
+    botoes.map((botao) => botao.titulo)
+  );
   await registrarMidEnviado(resposta, igsidDoCliente);
 }
 

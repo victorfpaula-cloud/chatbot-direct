@@ -505,10 +505,9 @@ async function buscarHistoricoRecente(admin: Admin, contaId: string, idDoCliente
     .eq("instagram_scoped_id", idDoCliente)
     .not("resposta_enviada", "is", null)
     .not("mensagem_recebida", "ilike", "%sem texto%")
-    // tipo "reserva"/"lead" grava só uma descrição genérica em resposta_enviada ("Tratado pelo
-    // fluxo de reserva/lead..."), nunca a mensagem de verdade que o bot mandou — passar isso pro
-    // Gemini como se fosse o que ele disse daria contexto falso. Só palavra_chave e gemini
-    // guardam o texto real.
+    // Reserva/lead ficam de fora: são perguntas com botões ("Hoje, Amanhã ou Outro dia?") que o
+    // Gemini repetiria no meio da conversa, e as linhas de antes de 25/12/2026 só têm uma descrição
+    // genérica ("Tratado pelo fluxo de reserva..."), nunca o que foi dito.
     .neq("tipo_resposta", "reserva")
     .neq("tipo_resposta", "lead")
     .order("criado_em", { ascending: false })

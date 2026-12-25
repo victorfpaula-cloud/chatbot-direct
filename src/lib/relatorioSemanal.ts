@@ -1,4 +1,5 @@
 import { criarClienteAdmin } from "@/lib/supabase/admin";
+import { buscarTudo } from "@/lib/buscarTudo";
 import { dataEmSaoPauloISO, limitesDoPeriodoEmSaoPauloISO, somarDiasISO } from "@/lib/datas";
 
 export type ResumoDoDia = { dataISO: string; rotulo: string; total: number };
@@ -68,32 +69,36 @@ export async function montarRelatorio(
   const totalDias = Math.round((Date.parse(fimISO) - Date.parse(inicioISO)) / (24 * 60 * 60 * 1000)) + 1;
   const { inicio, fim } = limitesDoPeriodoEmSaoPauloISO(inicioISO, fimISO);
 
-  const [{ data: conta }, { data: config }, { data: atendimentosBrutos }] = await Promise.all([
+  const [{ data: conta }, { data: config }, atendimentosBrutos] = await Promise.all([
     admin.from("chatbot_accounts").select("page_name, instagram_user_id").eq("id", contaId).maybeSingle(),
     admin
       .from("chatbot_account_settings")
       .select("agendador_stories_habilitado, reserva_habilitada")
       .eq("account_id", contaId)
       .maybeSingle(),
-    admin
-      .from("chatbot_atendimentos")
-      .select("instagram_scoped_id, cliente_nome, cliente_username, criado_em, mensagem_recebida_em, status")
-      .eq("account_id", contaId)
-      .gte("criado_em", inicio)
-      .lt("criado_em", fim)
-      .order("criado_em", { ascending: true }),
+    buscarTudo((de, ate) =>
+      admin
+        .from("chatbot_atendimentos")
+        .select("instagram_scoped_id, cliente_nome, cliente_username, criado_em, mensagem_recebida_em, status")
+        .eq("account_id", contaId)
+        .gte("criado_em", inicio)
+        .lt("criado_em", fim)
+        .order("criado_em", { ascending: true })
+        .order("id")
+        .range(de, ate)
+    ),
   ]);
 
-  const totalMensagens = (atendimentosBrutos ?? []).length;
+  const totalMensagens = atendimentosBrutos.length;
   // "Atendimentos" = pessoas ÚNICAS (mesmo critério de sempre — ver /contas/[id]/atendimentos),
   // não linhas: uma pessoa pode ter trocado várias mensagens no período.
-  const totalAtendimentos = new Set((atendimentosBrutos ?? []).map((a) => a.instagram_scoped_id)).size;
+  const totalAtendimentos = new Set(atendimentosBrutos.map((a) => a.instagram_scoped_id)).size;
 
   // Agrupado por cliente — "lista telefônica": uma linha por pessoa, com a primeira mensagem que
   // ela mandou no período e a resposta que demos pra ela (pra dar pra ver o tempo entre as duas),
   // mais quantas mensagens no total. A query já veio ordenada por criado_em ascendente, então a
   // PRIMEIRA linha de cada cliente que aparece é sempre a mais antiga dele no período.
-  type LinhaAtendimento = NonNullable<typeof atendimentosBrutos>[number];
+  type LinhaAtendimento = (typeof atendimentosBrutos)[number];
   type ClienteAgregado = {
     nome: string | null;
     username: string | null;
@@ -103,7 +108,7 @@ export async function montarRelatorio(
   };
 
   const porCliente = new Map<string, ClienteAgregado>();
-  for (const a of atendimentosBrutos ?? []) {
+  for (const a of atendimentosBrutos) {
     const atual = porCliente.get(a.instagram_scoped_id);
     if (!atual) {
       porCliente.set(a.instagram_scoped_id, {
@@ -136,7 +141,7 @@ export async function montarRelatorio(
   for (let i = 0; i < totalDias; i++) {
     porDia.set(somarDiasISO(inicioISO, i), 0);
   }
-  for (const a of atendimentosBrutos ?? []) {
+  for (const a of atendimentosBrutos) {
     const dia = dataEmSaoPauloISO(a.criado_em);
     porDia.set(dia, (porDia.get(dia) ?? 0) + 1);
   }
@@ -153,9 +158,9 @@ export async function montarRelatorio(
     null
   );
 
-  const totalComErro = (atendimentosBrutos ?? []).filter((a) => a.status === "erro").length;
+  const totalComErro = atendimentosBrutos.filter((a) => a.status === "erro").length;
 
-  const temposDeResposta = (atendimentosBrutos ?? [])
+  const temposDeResposta = atendimentosBrutos
     .filter((a) => a.status === "respondido" && a.mensagem_recebida_em)
     .map((a) => (Date.parse(a.criado_em) - Date.parse(a.mensagem_recebida_em as string)) / 1000)
     .filter((segundos) => segundos >= 0);

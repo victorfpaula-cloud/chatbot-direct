@@ -1,6 +1,6 @@
 import { criarClienteAdmin } from "@/lib/supabase/admin";
 import { montarRelatorio } from "@/lib/relatorioSemanal";
-import { ultimosDiasEmSaoPauloISO } from "@/lib/datas";
+import { hojeEmSaoPauloISO, ultimosDiasEmSaoPauloISO } from "@/lib/datas";
 import { CartaoDeSecao } from "../CartaoDeSecao";
 import {
   CLASSE_RÓTULO,
@@ -15,6 +15,9 @@ import EmailsDeRelatorioEditor from "./EmailsDeRelatorioEditor";
 export const dynamic = "force-dynamic";
 
 const PERIODOS = [7, 15, 30] as const;
+
+// O resumo por dia (chatbot_resumo_diario) começou aqui: só esse primeiro mês é incompleto.
+const PRIMEIRO_DIA_DO_RESUMO = "2026-11-24";
 
 function formatarHora(iso: string): string {
   return new Intl.DateTimeFormat("pt-BR", { timeZone: "America/Sao_Paulo", hour: "2-digit", minute: "2-digit" }).format(
@@ -39,11 +42,35 @@ function formatarDataCurta(iso: string): string {
   );
 }
 
+/** "2026-12-01" → "Dezembro/2026" */
+function formatarMes(iso: string): string {
+  const [ano, mes] = iso.split("-").map((v) => parseInt(v, 10));
+  const nome = new Intl.DateTimeFormat("pt-BR", { timeZone: "UTC", month: "long" }).format(new Date(Date.UTC(ano, mes - 1, 1, 12)));
+  return `${nome.charAt(0).toUpperCase()}${nome.slice(1)}/${ano}`;
+}
+
+/** Mês que ainda não fechou, ou o primeiro, que começou no meio. */
+function observacaoDoMes(iso: string): string | null {
+  const mes = iso.slice(0, 7);
+  if (mes === hojeEmSaoPauloISO().slice(0, 7)) return "até ontem";
+  return mes === PRIMEIRO_DIA_DO_RESUMO.slice(0, 7) ? `a partir de ${formatarDataCurta(PRIMEIRO_DIA_DO_RESUMO)}` : null;
+}
+
 function formatarDuracao(segundos: number): string {
   if (segundos < 60) return `${segundos}s`;
   const minutos = Math.floor(segundos / 60);
   const resto = segundos % 60;
   return resto > 0 ? `${minutos}min ${resto}s` : `${minutos}min`;
+}
+
+function NumeroDoMes({ valor, rotulo, detalhe }: { valor: number; rotulo: string; detalhe?: string }) {
+  return (
+    <div>
+      <p className="text-lg font-bold leading-tight text-neutral-50">{valor}</p>
+      <p className="text-xs text-neutral-500">{rotulo}</p>
+      {detalhe && <p className="text-xs text-neutral-500">{detalhe}</p>}
+    </div>
+  );
 }
 
 export default async function RelatoriosPage({
@@ -54,16 +81,24 @@ export default async function RelatoriosPage({
   searchParams: { erro?: string; salvo?: string; enviado?: string; dias?: string };
 }) {
   const admin = criarClienteAdmin();
-  const { data: config } = await admin
-    .from("chatbot_account_settings")
-    .select("relatorio_email, relatorio_habilitado, relatorio_ultimo_envio_em")
-    .eq("account_id", params.id)
-    .maybeSingle();
-
   const diasBruto = parseInt(searchParams.dias ?? "30", 10);
   const dias = (PERIODOS as readonly number[]).includes(diasBruto) ? diasBruto : 30;
 
-  const relatorio = await montarRelatorio(admin, params.id, ultimosDiasEmSaoPauloISO(dias));
+  const [{ data: config }, relatorio, { data: meses, error: erroNosMeses }] = await Promise.all([
+    admin
+      .from("chatbot_account_settings")
+      .select("relatorio_email, relatorio_habilitado, relatorio_ultimo_envio_em")
+      .eq("account_id", params.id)
+      .maybeSingle(),
+    montarRelatorio(admin, params.id, ultimosDiasEmSaoPauloISO(dias)),
+    admin
+      .from("chatbot_resumo_mensal")
+      .select("mes, pessoas, mensagens, reservas, reservas_pessoas")
+      .eq("account_id", params.id)
+      .order("mes", { ascending: false }),
+  ]);
+  // Extra da tela: se falhar, some só essa parte.
+  if (erroNosMeses) console.error("Falha ao buscar o resumo mês a mês:", erroNosMeses);
 
   return (
     <div className="flex flex-col gap-4">
@@ -228,6 +263,35 @@ export default async function RelatoriosPage({
           </div>
         </div>
       </CartaoDeSecao>
+
+      {meses && meses.length > 0 && (
+        <CartaoDeSecao titulo="Mês a mês" descricao="Esses números ficam guardados, mesmo depois que as conversas saem do histórico.">
+          <div className="divide-y divide-white/5 rounded-xl border border-white/10 bg-white/[0.02]">
+            {meses.map((m) => {
+              const observacao = observacaoDoMes(m.mes);
+              return (
+                <div key={m.mes} className="px-4 py-3 sm:flex sm:items-center sm:justify-between sm:gap-4">
+                  <p className="text-sm font-semibold text-neutral-200">
+                    {formatarMes(m.mes)}
+                    {observacao && <span className="text-xs font-normal text-neutral-500"> · {observacao}</span>}
+                  </p>
+                  <div className="mt-2 grid grid-cols-3 gap-3 sm:mt-0 sm:w-80">
+                    <NumeroDoMes valor={m.pessoas} rotulo={m.pessoas === 1 ? "pessoa" : "pessoas"} />
+                    <NumeroDoMes valor={m.mensagens} rotulo={m.mensagens === 1 ? "mensagem" : "mensagens"} />
+                    {relatorio.reservaHabilitada && (
+                      <NumeroDoMes
+                        valor={m.reservas}
+                        rotulo={m.reservas === 1 ? "reserva" : "reservas"}
+                        detalhe={`${m.reservas_pessoas} ${m.reservas_pessoas === 1 ? "pessoa" : "pessoas"}`}
+                      />
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </CartaoDeSecao>
+      )}
 
       <CartaoDeSecao
         titulo="Atendimentos detalhados"
