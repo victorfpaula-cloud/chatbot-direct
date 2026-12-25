@@ -239,6 +239,18 @@ describe("mensagem não se perde", () => {
   });
 });
 
+describe("dia fechado", () => {
+  it("o aviso de fechado hoje é a última coisa que o Gemini lê, e some no dia comum", async () => {
+    let regras = "";
+    gemini = (c) => ((regras = c.system_instruction.parts[0].text), "ok");
+    await mandar(evento({ text: "Boa noite" }));
+    expect(regras).not.toMatch(/FECHADOS O DIA TODO/);
+    banco.chatbot_account_settings[0].reserva_datas_bloqueadas = "23/12/2026";
+    await mandar(evento({ text: "até que horas ficam abertos hoje?" }));
+    expect(regras.split("\n\n").at(-1)).toMatch(/HOJE, 23\/12\/2026 \(quarta-feira\), ESTAMOS FECHADOS O DIA TODO/);
+  });
+});
+
 describe("lista de espera e reserva parada", () => {
   const lotar = () => banco.chatbot_reservations.push({ id: "cheia", account_id: "c1", data_reserva: DATA, periodo: "jantar", quantidade_pessoas: 10 });
   const naEtapaPessoas = () => banco.chatbot_conversations.push({ id: "v", account_id: "c1", instagram_scoped_id: "cli", fluxo_atual: "reserva", etapa_atual: "pessoas", dados_coletados: { nome: "Ana Souza", data_reserva: DATA, data_reserva_br: "10/01/2099", periodo: "jantar" }, atualizado_em: new Date().toISOString() });

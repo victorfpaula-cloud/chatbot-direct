@@ -2,7 +2,7 @@ import { criarClienteAdmin } from "@/lib/supabase/admin";
 import { enviarMensagemDirect, buscarPerfilDoCliente } from "@/lib/metaMessaging";
 import { gerarRespostaComGemini, detectarReclamacao, type TrocaAnterior } from "@/lib/gemini";
 import { enviarEmailDeReclamacao } from "@/lib/email";
-import { montarInstrucaoDeDiasFechados } from "@/lib/diasFechadosGemini";
+import { montarAvisoDeFechadoAgora, montarInstrucaoDeDiasFechados } from "@/lib/diasFechadosGemini";
 import { agoraFormatadoEmSaoPaulo } from "@/lib/datas";
 import { processarMensagemDeReserva } from "@/lib/reservas";
 import { processarMensagemDeLead } from "@/lib/leads";
@@ -429,8 +429,10 @@ export async function responderComGemini(
 
   // Nunca pode derrubar a resposta ao cliente: qualquer falha aqui só tira essa instrução extra.
   let instrucaoSobreDiasFechados = "";
+  let avisoDeFechadoAgora = "";
   try {
     instrucaoSobreDiasFechados = montarInstrucaoDeDiasFechados(config, new Date());
+    avisoDeFechadoAgora = montarAvisoDeFechadoAgora(config, new Date());
   } catch (e) {
     console.error("Falha ao montar calendário de fechamentos:", e);
   }
@@ -443,6 +445,7 @@ export async function responderComGemini(
     instrucaoSobreContinuidade,
     instrucaoSobreLinks,
     textoDaMensagem.includes(INICIO_DA_FOTO) ? INSTRUCAO_SOBRE_FOTO : null,
+    avisoDeFechadoAgora, // sempre por último: é o que o Gemini mais respeita
   ]
     .filter(Boolean)
     .join("\n\n");
