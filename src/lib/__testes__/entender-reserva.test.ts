@@ -31,7 +31,9 @@ describe("entende tudo de uma vez", () => {
       "reserva sexta ou sábado",
       "reserva hoje ou amanhã",
       "reserva dia 19 ou 20",
-      "reserva pra sábado que vem",
+      "reserva pra semana que vem",
+      "reserva sábado do mês que vem",
+      "hoje não dá, só no próximo sábado",
       "reserva dia 10 do mês que vem",
       "reserva 31/02",
       "reserva das 19h às 22h",
@@ -50,7 +52,17 @@ describe("entende tudo de uma vez", () => {
       "não vou conseguir ir às 19:00",
     ];
     expect(vazias.filter((t) => Object.keys(ler(t)).length > 0)).toEqual([]);
-    expect(ler("reserva pra segunda", HOJE)).toEqual({}); // hoje é segunda: esta ou a próxima?
+  });
+
+  it("esta semana ou a outra? Devolve os dois dias", () => {
+    expect(ler("reserva pra segunda, 4 pessoas")).toEqual({ doisDias: [HOJE, "2026-12-21"], pessoas: 4 }); // hoje é segunda
+    expect(ler("reserva pra sábado que vem à noite")).toEqual({ doisDias: ["2026-12-19", "2026-12-26"], periodo: "jantar" });
+    expect(ler("próxima sexta-feira")).toEqual({ doisDias: ["2026-12-18", "2026-12-25"] });
+    // Com o número do dia, ou a data, não há dúvida.
+    expect(ler("sábado que vem, dia 26, 4 pessoas")).toEqual({ dataISO: "2026-12-26", pessoas: 4 });
+    expect(ler("segunda que vem, 21/12")).toEqual({ dataISO: "2026-12-21" });
+    expect(ler("hoje, segunda, 4 pessoas")).toEqual({ dataISO: HOJE, pessoas: 4 });
+    expect(entenderResposta("pessoas", "somos 6, meu niver é segunda", HOJE)).toEqual({ pessoas: 6 });
   });
 
   it("dia da semana que não bate com a data vira pergunta", () => {
@@ -67,11 +79,11 @@ describe("entende tudo de uma vez", () => {
 
 describe("quantas pessoas", () => {
   it("nunca usa o número de uma data ou de um horário", () => {
-    const semTotal = ["quero mudar pro dia 20/12", "não vou conseguir ir às 19:00", "20/12", "mudar pras 20", "pro 20", "vamos atrasar 20 minutos", "15 99999-8888", "15999998888", "mais 2 pessoas", "adicionar 2 pessoas", "2 mesas de 4", "2 dias atrás", "quero fazer uma reserva", "dá pra segurar até 7e30?", "só vale se chegar até as 19", "daqui a 2 horas"];
+    const semTotal = ["quero mudar pro dia 20/12", "não vou conseguir ir às 19:00", "20/12", "mudar pras 20", "pro 20", "vamos atrasar 20 minutos", "15 99999-8888", "15999998888", "mais 2 pessoas", "adicionar 2 pessoas", "2 mesas de 4", "2 dias atrás", "quero fazer uma reserva", "dá pra segurar até 7e30?", "só vale se chegar até as 19", "daqui a 2 horas", "posso levar 2 crianças?", "eu, meu marido e 2 filhos"];
     expect(semTotal.filter((t) => entenderQuantidade(t, HOJE) !== null)).toEqual([]);
   });
   it("aceita número solto e por extenso", () => {
-    expect(["15", "umas 10", "somos em doze", "para 2", "uma", "eu e meu marido", "5 pessoas dia 20/12"].map((t) => entenderQuantidade(t, HOJE))).toEqual([15, 10, 12, 2, 1, 2, 5]);
+    expect(["15", "umas 10", "somos em doze", "para 2", "uma", "eu e meu marido", "5 pessoas dia 20/12", "6, com 2 crianças"].map((t) => entenderQuantidade(t, HOJE))).toEqual([15, 10, 12, 2, 1, 2, 5, 6]);
   });
   it("na mudança vale o número novo", () => {
     expect(["de 4 pra 6", "de 9 pessoas para 4", "ao invés de 8 pessoas, serão 9", "aumentar pra 6 pessoas", "eram 4, agora são 5", "umas 10 mais ou menos"].map((t) => entenderQuantidade(t, HOJE))).toEqual([6, 4, 9, 6, 5, 10]);
@@ -87,6 +99,8 @@ describe("resposta a cada pergunta", () => {
     expect(entenderResposta("periodo", "boa noite", HOJE)).toEqual({});
     expect(entenderResposta("pessoas", "15 99999-8888", HOJE)).toEqual({ whatsapp: "15 99999-8888" });
     expect(entenderResposta("pessoas", "4 pessoas, meu aniversário é dia 30", HOJE)).toEqual({ pessoas: 4 });
+    expect(entenderResposta("pessoas", "Quanto custa hoje?", HOJE)).toEqual({});
+    expect(entenderResposta("data", "Quanto custa hoje?", HOJE)).toEqual({ dataISO: HOJE });
   });
   it("sabe quando a palavra reserva não é um pedido novo", () => {
     const naoPede = ["quero cancelar minha reserva", "Preciso desmarcar a reserva", "eu já fiz a reserva", "minha reserva está confirmada?", "vamos sem reserva", "tem como ir sem reservar?"];

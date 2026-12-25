@@ -11,9 +11,10 @@ const JANELA_DE_ESPERA_MS = 2500;
  * seguidas ("Talvez ao invés de 8 pessoas, serão 9" / "Tem problema?") e o bot respondeu as duas,
  * cada uma com um texto genérico diferente, como se fossem perguntas sem relação nenhuma.
  *
- * Chamada só no caminho de palavra-chave/Gemini (ver decidirEResponder em respostaAutomatica.ts)
- * — nunca no meio do fluxo de reserva, que precisa continuar respondendo cada etapa na hora, sem
- * atraso nenhum (é exatamente o oposto do que a reserva já teve que ficar confiável pra fazer).
+ * Chamada só no caminho de palavra-chave/Gemini (ver decidirEResponder em respostaAutomatica.ts),
+ * incluindo a dúvida que o Gemini responde no meio de uma reserva — nunca nas respostas do fluxo de
+ * reserva, que precisa continuar respondendo cada etapa na hora, sem atraso nenhum (é exatamente o
+ * oposto do que a reserva já teve que ficar confiável pra fazer).
  *
  * Funciona colocando a mensagem numa fila compartilhada (`chatbot_mensagens_pendentes`) e
  * esperando um pouco: se aparecer uma mensagem MAIS NOVA da mesma pessoa nesse meio tempo, essa
@@ -58,19 +59,20 @@ export async function agruparMensagensRapidas(
     return null;
   }
 
-  const { data: pendentes } = await admin
+  const { data: pendentes, error: erroAoLerFila } = await admin
     .from("chatbot_mensagens_pendentes")
     .select("id, texto")
     .eq("account_id", accountId)
     .eq("instagram_scoped_id", idDoCliente)
     .order("criado_em", { ascending: true });
 
-  const ids = (pendentes ?? []).map((p) => p.id);
-  if (ids.length > 0) {
-    await admin.from("chatbot_mensagens_pendentes").delete().in("id", ids);
-  }
+  if (erroAoLerFila) return texto;
+  // A minha não está mais lá: outra chamada, quase ao mesmo tempo, já levou e responde por ela.
+  if (!pendentes?.length) return null;
 
-  return (pendentes ?? []).map((p) => p.texto).join("\n");
+  await admin.from("chatbot_mensagens_pendentes").delete().in("id", pendentes.map((p) => p.id));
+
+  return pendentes.map((p) => p.texto).join("\n");
 }
 
 function aguardar(ms: number): Promise<void> {

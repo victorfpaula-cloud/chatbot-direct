@@ -4,7 +4,7 @@ import { gerarRespostaComGemini, detectarReclamacao, type TrocaAnterior } from "
 import { enviarEmailDeReclamacao } from "@/lib/email";
 import { montarAvisoDeFechadoAgora, montarInstrucaoDeDiasFechados } from "@/lib/diasFechadosGemini";
 import { agoraFormatadoEmSaoPaulo } from "@/lib/datas";
-import { proximaReservaDoCliente, processarMensagemDeReserva, resumoCurto } from "@/lib/reservas";
+import { duvidaNoMeioDaReserva, proximaReservaDoCliente, processarMensagemDeReserva, resumoCurto } from "@/lib/reservas";
 import { processarMensagemDeLead } from "@/lib/leads";
 import { agruparMensagensRapidas } from "@/lib/debounce";
 import type { TipoRespostaAtendimento } from "@/lib/atendimentos";
@@ -147,6 +147,20 @@ export async function decidirEResponder(
       };
     }
 
+    const duvida = await duvidaNoMeioDaReserva(admin, conta.id, idDoCliente, mensagem);
+    let duvidaRespondida: string | null = null;
+    if (duvida) {
+      // Duas perguntas seguidas viram uma resposta só: quem responde é a chamada da mais nova.
+      const perguntas = await agruparMensagensRapidas(admin, conta.id, idDoCliente, textoDaMensagem!);
+      if (perguntas === null) return { tipoResposta, respostaResumo, erroOcorrido };
+      mensagem = { ...mensagem, text: perguntas };
+      try {
+        duvidaRespondida = await responderComGemini(admin, conta, idDoCliente, perguntas, { noMeioDaReserva: duvida });
+      } catch (erro) {
+        console.error("Falha ao responder a dúvida no meio da reserva (a reserva segue):", erro);
+      }
+    }
+
     const tratadoPeloFluxoDeReserva = await processarMensagemDeReserva(admin, conta, idDoCliente, mensagem);
     // Mesma posição na fila que a Reserva (antes de palavra-chave/Gemini) — só entra em ação de
     // verdade pra conta com leads_habilitado=true (vertical Imobiliário); pra qualquer outra conta
@@ -157,6 +171,10 @@ export async function decidirEResponder(
     if (tratadoPeloFluxoDeReserva) {
       tipoResposta = "reserva";
       respostaResumo = "Tratado pelo fluxo de reserva (mensagens configuradas na aba Reserva).";
+    } else if (duvidaRespondida) {
+      // A reserva terminou enquanto o Gemini respondia: não responde a mesma pergunta duas vezes.
+      tipoResposta = "gemini";
+      respostaResumo = duvidaRespondida;
     } else if (tratadoPeloFluxoDeLead) {
       tipoResposta = "lead";
       respostaResumo = "Tratado pelo fluxo de qualificação de lead (vertical Imobiliário).";
@@ -347,7 +365,8 @@ export async function responderComGemini(
   idDoCliente: string,
   textoDaMensagem: string,
   // `falharSeVazio`: Gemini fora do ar vira erro (a mensagem fica na fila e é tentada de novo).
-  opcoes: { falharSeVazio?: boolean } = {}
+  // `noMeioDaReserva`: a instrução de duvidaNoMeioDaReserva, no lugar das outras sobre reserva.
+  opcoes: { falharSeVazio?: boolean; noMeioDaReserva?: string } = {}
 ): Promise<string | null> {
   const { data: config, error: erroAoBuscarConfig } = await admin
     .from("chatbot_account_settings")
@@ -422,7 +441,7 @@ export async function responderComGemini(
     return null;
   }
 
-  const instrucaoSobreReserva = primeiraVariacaoDaPalavraChaveDeReserva
+  const instrucaoSobreReserva = primeiraVariacaoDaPalavraChaveDeReserva && !opcoes.noMeioDaReserva
     ? `Reservas NÃO são feitas por você — existe um fluxo automático separado, dedicado só a isso, que começa assim que a pessoa escrever a palavra "${primeiraVariacaoDaPalavraChaveDeReserva}" (ou fizer um pedido claro de reserva). Nunca diga que "não fazemos reservas", que reserva "não é possível por aqui" ou qualquer coisa parecida — se o assunto for reserva, apenas oriente a pessoa a dizer que quer fazer uma reserva (ou usar a palavra "${primeiraVariacaoDaPalavraChaveDeReserva}") para o fluxo de reserva começar.`
     : null;
 
@@ -468,6 +487,7 @@ export async function responderComGemini(
     instrucaoSobreDiasFechados,
     instrucaoSobreReserva,
     instrucaoSobreReservaFeita,
+    opcoes.noMeioDaReserva,
     instrucaoSobreContinuidade,
     instrucaoSobreLinks,
     textoDaMensagem.includes(INICIO_DA_FOTO) ? INSTRUCAO_SOBRE_FOTO : null,
@@ -492,7 +512,7 @@ export async function responderComGemini(
   // atrasa nem arrisca a resposta ao cliente. Aguarda aqui (em vez de disparar "solto") porque em
   // ambiente serverless (Vercel) o processo pode ser encerrado assim que a função devolver a
   // resposta HTTP pra Meta — sem aguardar, o envio do e-mail arriscaria nunca completar.
-  if (await detectarReclamacao(textoDaMensagem)) {
+  if (!opcoes.noMeioDaReserva && (await detectarReclamacao(textoDaMensagem))) {
     const perfil = await buscarPerfilDoCliente(conta.access_token, idDoCliente);
     await enviarEmailDeReclamacao({
       contaNome: conta.instagram_username ? `@${conta.instagram_username}` : conta.page_name ?? "conta sem nome",

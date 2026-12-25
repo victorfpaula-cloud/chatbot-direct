@@ -67,10 +67,11 @@ describe("mensagens longas", () => {
     for (const t of ["Oi!\n\nTudo bem? ", "", "a".repeat(950)]) expect(dividirMensagemLonga(t)).toEqual([t]);
   });
   it("divide sem perder conteúdo e respeitando o limite", () => {
-    for (const t of ["Frase de teste número um. ".repeat(120), "x".repeat(3000), "🍣".repeat(1200), "a\n\n".repeat(900)]) {
+    // A Meta conta bytes: "Pão…" tem 896 letras e 1.152 bytes, e era recusada.
+    for (const t of ["Frase de teste número um. ".repeat(120), "x".repeat(3000), "🍣".repeat(1200), "a\n\n".repeat(900), "Pão é bom. 🍞 ".repeat(64)]) {
       const p = dividirMensagemLonga(t);
       expect(p.length).toBeGreaterThan(1);
-      expect(p.every((x) => x.length > 0 && x.length <= 950 && !/[\ud800-\udbff]$/.test(x))).toBe(true);
+      expect(p.every((x) => x.length > 0 && Buffer.byteLength(x) <= 950 && !/[\ud800-\udbff]$/.test(x))).toBe(true);
       expect(p.join("").replace(/\s/g, "")).toBe(t.replace(/\s/g, ""));
     }
   });

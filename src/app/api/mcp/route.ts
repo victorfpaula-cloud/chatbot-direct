@@ -24,7 +24,9 @@ const INSTRUCOES =
   "O bot divide sozinho respostas longas. Ele ouve áudio (vira texto e pode até abrir uma reserva), olha foto e agradece marcação em story " +
   "(midia_direct_habilitada); vídeo, figurinha e post compartilhado ficam sem resposta. Mensagem que falha é tentada de novo sozinha (ver_mensagens_na_fila). " +
   "Na reserva pelo Direct o bot entende dia, período ou horário, pessoas e WhatsApp escritos de uma vez, em qualquer ordem, repete o que anotou e confere data a mais de 30 dias. " +
-  "Reserva já feita: pelo Direct a própria pessoa muda o número de pessoas (escrevendo 'alterar reserva') ou cancela (escrevendo 'cancelar reserva' ou só 'cancelar'). " +
+  "Dia que deixa dúvida ('sábado' escrito num sábado, 'sexta que vem') vira uma pergunta com as duas datas em botão. " +
+  "Pergunta no meio da reserva é respondida pelo Gemini com a base de conhecimento, e o bot segue de onde parou: preço, regra de pagamento e lugar de mesa precisam estar lá. " +
+  "Reserva já feita: pelo Direct a própria pessoa muda o número de pessoas (escrevendo 'alterar reserva'; fica no log como 'editado', por 'Cliente, pelo Direct') ou cancela (escrevendo 'cancelar reserva' ou só 'cancelar'). " +
   "O bot mostra a reserva e só cancela depois do botão 'Sim, cancelar': o lugar fica livre na hora, a equipe recebe aviso no celular, fica no log como 'cancelado' e a cópia volta com restaurar_reserva. " +
   "Mudar o dia é fazer outra e cancelar a antiga. Quem não tem reserva feita pelo Direct (link, telefone) cancela com a equipe. " +
   "Reserva pelo Direct e pelo link nunca passa da lotação. Dia lotado: o bot oferece lista de espera (ver_lista_espera, reserva_lista_espera_habilitada) e, " +

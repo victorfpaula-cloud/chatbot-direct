@@ -1,9 +1,8 @@
 import { diaDaSemanaDe, somarDiasISO } from "@/lib/datas";
 
 // Lê dia, período (ou horário) e número de pessoas de uma frase solta: "amanhã às 19h, 10 pessoas".
-// Regra da casa: na dúvida não entende nada, e o bot pergunta. Duas datas diferentes, "10 a 12
-// pessoas" e "sábado que vem" voltam vazios de propósito: reserva no dia errado custa mais caro que
-// uma pergunta a mais.
+// Regra da casa: na dúvida não entende nada, e o bot pergunta. Duas datas diferentes e "10 a 12
+// pessoas" voltam vazios de propósito: reserva no dia errado custa mais caro que uma pergunta a mais.
 
 export type Horario = { h: number; m: number };
 
@@ -11,6 +10,8 @@ export type PedidoEntendido = {
   dataISO?: string;
   /** Dia da semana e data que não combinam ("sábado 20/12", que é domingo). */
   diaTrocado?: { dataISO: string; diaFalado: number };
+  /** "Sábado" dito num sábado, ou "sexta que vem": esta semana ou a outra? */
+  doisDias?: string[];
   periodo?: "almoco" | "jantar";
   horario?: Horario;
   pessoas?: number;
@@ -80,10 +81,9 @@ function proximoDiaDoMes(dia: number, hojeISO: string): string | null {
   return mes === 12 ? dataQueExiste(ano + 1, 1, dia) : dataQueExiste(ano, mes + 1, dia);
 }
 
-/** "sábado": o próximo. No próprio sábado fica a dúvida (hoje ou daqui a uma semana?). */
-function proximoDiaDaSemana(dia: number, hojeISO: string): string | null {
-  const faltam = (dia - diaDaSemanaDe(hojeISO) + 7) % 7;
-  return faltam === 0 ? null : somarDiasISO(hojeISO, faltam);
+/** "sábado": o próximo, ou hoje mesmo se hoje é sábado. */
+function proximoDiaDaSemana(dia: number, hojeISO: string): string {
+  return somarDiasISO(hojeISO, (dia - diaDaSemanaDe(hojeISO) + 7) % 7);
 }
 
 /** Troca cada trecho reconhecido por "|", pra um número nunca ser lido duas vezes (20/12 não são 20 pessoas). */
@@ -108,7 +108,7 @@ const comAlgarismos = (texto: string) =>
     .replace(/\b(?:um|uma) (?=pes+oa|adult|crianc|bebe|filh)|^(?:so )?(?:um|uma)\b(?=\W*$)/g, "1 ")
     .replace(/\b[a-z]+\b/g, (palavra) => NUMEROS[palavra] ?? palavra);
 
-type Leitura = Pick<PedidoEntendido, "dataISO" | "diaTrocado"> & { resto: string };
+type Leitura = Pick<PedidoEntendido, "dataISO" | "diaTrocado" | "doisDias"> & { resto: string };
 
 function lerData(texto: string, hojeISO: string, esperandoData: boolean): Leitura {
   const porExtenso = new RegExp(`\\b[a-z]+(?= de (?:${MESES})\\b)`, "g"); // "dez de janeiro"
@@ -130,8 +130,10 @@ function lerData(texto: string, hojeISO: string, esperandoData: boolean): Leitur
   let duvida =
     /\bdias \d/.test(corte.resto) ||
     new RegExp(`\\bdia \\d{1,2} ?(?:ou|e|ate|-) ?(?:dia )?\\d{1,2}\\b(?! ?(?:${GENTE}|${PARTE}|h|:))`).test(corte.resto) ||
-    // Sobrou mês sem dia, "semana que vem", "próximo sábado": cada um entende de um jeito.
-    new RegExp(`\\b(?:que vem|proxim[oa]|seguinte|outr[oa] (?:semana|mes)|(?:${MESES}))\\b`).test(corte.resto);
+    // Sobrou mês sem dia, "sábado do mês que vem".
+    new RegExp(`\\b(?:outr[oa] (?:semana|mes)|(?:mes|ano) que vem|proximo (?:mes|ano)|(?:${MESES}))\\b`).test(corte.resto);
+  // "Próximo sábado" dito numa quarta: cada um entende de um jeito.
+  const estaOuAOutra = /\b(?:que vem|proxim[oa]|seguinte)\b/.test(corte.resto);
 
   tirar(`\\bdia (\\d{1,2})o?\\b(?! ?(?:${GENTE}|:))`, ([dia]) => void dias.push(Number(dia)));
   tirar(
@@ -154,7 +156,13 @@ function lerData(texto: string, hojeISO: string, esperandoData: boolean): Leitur
   }
 
   const resto = corte.resto;
-  if (datas.length) duvida = false;
+  const soODiaDaSemana = !datas.length && !dias.length && !relativas.length && semana.length > 0 && semana.every((d) => d === semana[0]);
+  if (soODiaDaSemana && !duvida && (estaOuAOutra || semana[0] === diaDaSemanaDe(hojeISO))) {
+    const primeiro = proximoDiaDaSemana(semana[0], hojeISO);
+    return { doisDias: [primeiro, somarDiasISO(primeiro, 7)], resto };
+  }
+  // "Sábado que vem, dia 26" não deixa dúvida.
+  duvida = !datas.length && (duvida || (estaOuAOutra && !(dias.length && semana.length)));
   const candidatas = datas.length
     ? datas
     : dias.length
@@ -271,7 +279,7 @@ export function entenderQuantidade(texto: string | undefined, hojeISO: string): 
   }
   if (pessoas) return pessoas;
   if (/\d ?mesas\b/.test(resto)) return null;
-  const solto = resto.match(/(?<![\d+./-])(?<!\b(?:pro|para o|no|dia) )(\d{1,3})(?!\d|[./-]\d)(?! ?(?:anos?|dias?|semanas?|mes(?:es)?|min|h\b|hora|reais|%))/);
+  const solto = resto.match(/(?<![\d+./-])(?<!\b(?:pro|para o|no|dia) )(\d{1,3})(?!\d|[./-]\d)(?! ?(?:anos?|dias?|semanas?|mes(?:es)?|min|h\b|hora|reais|%|criancas?|bebes?|filh[oa]s?))/);
   const numero = solto ? Number(solto[1]) : 0;
   return numero > 0 ? numero : null;
 }
@@ -288,10 +296,12 @@ export function entenderResposta(etapa: string, texto: string | undefined, hojeI
   }
   const pedido = entenderPedido(frase, hojeISO, ETAPAS_DA_DATA.includes(etapa));
 
-  // "4 pessoas, meu aniversário é dia 30" não muda o dia que já foi escolhido.
-  if (!ETAPAS_DA_DATA.includes(etapa) && /\b(?:aniver|niver|nasc|casamento|formatura)/.test(frase)) {
+  // "4 pessoas, meu aniversário é dia 30" e "quanto custa hoje?" não mudam o dia que já foi escolhido.
+  const outroAssunto = /\b(?:aniver|niver|nasc|casamento|formatura)/.test(frase) || (falaDePreco(frase) && ehPergunta(frase));
+  if (!ETAPAS_DA_DATA.includes(etapa) && outroAssunto) {
     delete pedido.dataISO;
     delete pedido.diaTrocado;
+    delete pedido.doisDias;
   }
   if (etapa === "pessoas" && !pedido.pessoas) {
     const pessoas = entenderQuantidade(texto, hojeISO);
@@ -356,6 +366,19 @@ export function respondeCancelamento(texto: string | undefined): boolean | null 
   // "Sim, mas queria mudar pra domingo" não é um sim.
   if (/^s+(?:i+m*)?\b|^(?:👍|👌|✅)/.test(frase)) return /\b(?:mas\b|mud|troc|alter|remarc|transfer|pessoa|lugar)/.test(frase) ? null : true;
   return /^(?:isso|claro|quero|pode|confirmo|com certeza|por favor)(?:\W+(?:sim|ser|mesmo|por favor|obrigad[oa]))*\W*$/.test(frase) || null;
+}
+
+/** Pergunta de verdade, com ou sem "?". Um "?" sozinho não é. */
+export function ehPergunta(texto: string | undefined): boolean {
+  const frase = normalizarFrase(texto ?? "");
+  return (
+    /[a-z].*\?/.test(frase) ||
+    /^(?:(?:oi+|ola|e|mas|ah|bom dia|boa (?:tarde|noite)|por favor)\W+)*(?:qual|quais|quant[oa]s?(?! antes)|(?:gostaria de|queria|quero) saber)\b/.test(frase)
+  );
+}
+
+export function falaDePreco(texto: string): boolean {
+  return /\b(?:valor(?:es)?|precos?|quanto (?:custa|fica|sai|e|esta|ta)|pag(?:a|ar|amento)|descontos?|promocao|gratis)\b/.test(normalizarFrase(texto));
 }
 
 /** No meio da reserva: "quero fazer uma reserva" recomeça, "quero reservar a mesa da janela" não. */

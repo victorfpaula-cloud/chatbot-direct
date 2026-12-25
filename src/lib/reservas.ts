@@ -6,10 +6,12 @@ import {
 } from "@/lib/metaMessaging";
 import { diaDaSemanaDe, hojeEmSaoPauloISO, nomeDoDia, NOMES_DOS_DIAS, somarDiasISO } from "@/lib/datas";
 import {
+  ehPergunta,
   entenderPedido,
   entenderQuantidade,
   entenderResposta,
   ETAPAS_DA_DATA,
+  falaDePreco,
   naoPedeReservaNova,
   pedeCancelamento,
   respondeCancelamento,
@@ -153,6 +155,8 @@ const TIMEOUT_CONVERSA_ABANDONADA_MS = 60 * 60 * 1000;
 // Vai junto do pedido repetido: dá pra sair da reserva a qualquer momento (ver `ehPedidoDeCancelamento`).
 const SUGESTAO_DE_CANCELAR = ' Se mudou de ideia, digite "cancelar".';
 const COMO_CANCELAR = 'escreva "cancelar reserva"';
+/** Como o cliente aparece no log da equipe quando ele mesmo muda ou cancela. */
+const AUTOR_CLIENTE = "Cliente, pelo Direct";
 const SO_MUDA_PESSOAS = `Por aqui eu só consigo mudar o número de pessoas. Pra outro dia ou horário, faça uma reserva nova e depois ${COMO_CANCELAR} pra soltar essa. Pra deixar como está, digite "sair".`;
 
 // Palavras que, junto com a palavra-chave de reserva (ex: "reserva"), indicam que a pessoa já TEM
@@ -341,6 +345,51 @@ export async function processarMensagemDeReserva(
   return false;
 }
 
+/** Na confirmação, "já está reservado?" e "pode ser mais cedo?" já têm resposta pronta no fluxo. */
+const SOBRE_A_PROPRIA_RESERVA = /\b(?:reserv|confirm|marcad|mesa|lugar|hora|cedo|tarde|mud|troc|alter)/;
+
+/**
+ * Dúvida no meio da reserva ("quanto custa o rodízio?"): o fluxo só repetia "ainda preciso saber o
+ * dia" e ninguém respondia. Devolve a instrução pro Gemini responder antes; o fluxo segue depois, sem
+ * mudar nada. null quando a pergunta já é a resposta ("pode ser sábado?") ou não há reserva em andamento.
+ */
+export async function duvidaNoMeioDaReserva(admin: Admin, accountId: string, idDoCliente: string, mensagem: any): Promise<string | null> {
+  const texto: string | undefined = mensagem?.quick_reply ? undefined : mensagem?.text;
+  if (!texto || !ehPergunta(texto)) return null;
+
+  const { data: conversa } = await admin
+    .from("chatbot_conversations")
+    .select("etapa_atual, dados_coletados, atualizado_em")
+    .eq("account_id", accountId)
+    .eq("instagram_scoped_id", idDoCliente)
+    .eq("fluxo_atual", "reserva")
+    .maybeSingle();
+  if (!conversa || Date.now() - new Date(conversa.atualizado_em).getTime() > TIMEOUT_CONVERSA_ABANDONADA_MS) return null;
+  const etapa: string = conversa.etapa_atual;
+  const confirmando = etapa === "confirmacao";
+  if (!confirmando && !AINDA_FALTA[etapa]) return null;
+
+  const { data: config } = await buscarConfig(admin, accountId);
+  if (!config || config.chatbot_direct_habilitado === false) return null;
+  // Com a palavra "reserva" a pessoa pode estar recomeçando ou mudando a que já tem: é com o fluxo.
+  if (mensagemBateComPalavraChaveDeReserva(config, texto) || ehPedidoDeCancelamento(texto)) return null;
+  const respondeAoFluxo =
+    Object.keys(entenderResposta(etapa, texto, hojeEmSaoPauloISO())).length > 0 ||
+    querOutroDia(texto) ||
+    (confirmando && (interpretarSimNao(undefined, texto) !== null || SOBRE_A_PROPRIA_RESERVA.test(normalizar(texto))));
+  if (respondeAoFluxo && !falaDePreco(texto)) return null;
+
+  const anotado = resumoCurto(conversa.dados_coletados ?? {});
+  const regras = config.reserva_regras_texto?.trim();
+  return (
+    `O cliente está no MEIO de uma reserva automática por aqui${anotado ? ` (anotado até agora: ${anotado})` : ""}, AINDA NÃO confirmada, e parou para tirar uma dúvida. ` +
+    "Logo depois da sua resposta o sistema repete sozinho a pergunta que falta. Responda SÓ a dúvida, de forma curta, sem cumprimentar e sem se despedir. " +
+    'Não peça dados da reserva, não mande escrever "reserva", não diga que já está reservado e não prometa mesa, lugar, vaga nem horário: ' +
+    `por aqui o cliente só escolhe o dia, o ${config.reserva_modo === "horario" ? "horário" : "período"} e o número de pessoas.` +
+    (regras ? `\n\nRegras da reserva nesta casa:\n${regras}` : "")
+  );
+}
+
 /** Botão da reserva tocado depois que ela terminou ou expirou. */
 async function responderBotaoSemConversa(
   admin: Admin,
@@ -402,7 +451,7 @@ export async function proximaReservaDoCliente(admin: Admin, accountId: string, i
  */
 async function iniciarFluxoDeAlteracao(admin: Admin, conta: Conta, idDoCliente: string, config: any) {
   const agora = agoraEmSaoPaulo();
-  const reserva = await proximaReservaDoCliente(admin, conta.id, idDoCliente);
+  const [reserva] = await reservasEmAberto(admin, conta.id, idDoCliente);
 
   if (!reserva) {
     await enviarMensagemDirect(
@@ -423,14 +472,18 @@ async function iniciarFluxoDeAlteracao(admin: Admin, conta: Conta, idDoCliente: 
     return;
   }
 
-  await admin.from("chatbot_conversations").insert({
-    account_id: conta.id,
-    instagram_scoped_id: idDoCliente,
-    fluxo_atual: "alterar_reserva",
-    etapa_atual: "aguardando_quantidade",
-    dados_coletados: { reservaId: reserva.id, quantidadeAtual: reserva.quantidade_pessoas ?? 0 },
-    atualizado_em: new Date().toISOString(),
-  });
+  const { error } = await admin.from("chatbot_conversations").upsert(
+    {
+      account_id: conta.id,
+      instagram_scoped_id: idDoCliente,
+      fluxo_atual: "alterar_reserva",
+      etapa_atual: "aguardando_quantidade",
+      dados_coletados: { reservaId: reserva.id, quantidadeAtual: reserva.quantidade_pessoas ?? 0 },
+      atualizado_em: new Date().toISOString(),
+    },
+    { onConflict: "account_id,instagram_scoped_id" }
+  );
+  if (error) throw error;
 
   await enviarMensagemDirect(
     conta.access_token,
@@ -464,7 +517,7 @@ async function continuarFluxoDeAlteracao(
   }
 
   const dados = conversa.dados_coletados ?? {};
-  const { data: reserva } = await admin.from("chatbot_reservations").select("periodo").eq("id", dados.reservaId).maybeSingle();
+  const { data: reserva } = await admin.from("chatbot_reservations").select("periodo, cliente_nome").eq("id", dados.reservaId).maybeSingle();
   const diaInteiro = config?.reserva_modo === "horario";
   const { data: resultado, error: erroAoAtualizar } = await admin
     .rpc("chatbot_alterar_pessoas_da_reserva", {
@@ -498,7 +551,19 @@ async function continuarFluxoDeAlteracao(
     return;
   }
 
-  await ajustarTotalAcumulado(admin, conta.id, 0, novaQuantidade - (resultado.anterior ?? novaQuantidade));
+  const anterior = resultado.anterior ?? novaQuantidade;
+  const [registro] = await Promise.all([
+    admin.from("chatbot_reservas_log").insert({
+      account_id: conta.id,
+      reserva_id: dados.reservaId,
+      cliente_nome: reserva?.cliente_nome ?? null,
+      autor: AUTOR_CLIENTE,
+      acao: "editado",
+      detalhe: `quantidade de pessoas alterada de ${anterior} para ${novaQuantidade}`,
+    }),
+    ajustarTotalAcumulado(admin, conta.id, 0, novaQuantidade - anterior),
+  ]);
+  if (registro.error) console.error("Falha ao registrar a mudança no log:", registro.error);
 
   await enviarMensagemDirect(
     conta.access_token,
@@ -660,7 +725,7 @@ async function cancelarReserva(admin: Admin, conta: Conta, idDoCliente: string, 
       account_id: conta.id,
       reserva_id: reserva.id,
       cliente_nome: reserva.cliente_nome,
-      autor: "Cliente, pelo Direct",
+      autor: AUTOR_CLIENTE,
       acao: "cancelado",
       detalhe: `Reserva cancelada: ${resumo}`,
     }),
@@ -728,7 +793,7 @@ async function iniciarFluxo(
 
   const perfil = await buscarPerfilDoCliente(conta.access_token, idDoCliente);
   const pedido = botao ? pedidoDoBotao(botao) : entenderPedido(texto, hojeEmSaoPauloISO());
-  const semData = !pedido.dataISO && !pedido.diaTrocado;
+  const semData = !pedido.dataISO && !pedido.diaTrocado && !pedido.doisDias;
   await seguirReserva(
     {
       admin,
@@ -808,9 +873,10 @@ const PERGUNTAS: Record<string, (r: Andamento, antes: string) => Promise<void>> 
   conferir_data: (r, antes) => {
     const { data_reserva: data, data_reserva_br: dataBR } = r.dados;
     const dias = Math.round((Date.parse(data) - Date.parse(hojeEmSaoPauloISO())) / 86_400_000);
+    const quando = dias === 0 ? "hoje" : dias === 1 ? "amanhã" : `daqui a ${dias} dias`;
     return dizer(
       r,
-      [antes, `Só pra conferir: ${dataBR} é ${NOMES_DOS_DIAS[diaDaSemanaDe(data)]}, daqui a ${dias} dias. É essa data mesmo?`],
+      [antes, `Só pra conferir: ${dataBR} é ${NOMES_DOS_DIAS[diaDaSemanaDe(data)]}, ${quando}. É essa data mesmo?`],
       [
         { titulo: "Sim, é essa", payload: RESERVA_DATA_CERTA },
         { titulo: "Não, outra data", payload: RESERVA_DATA_OUTRO },
@@ -891,19 +957,26 @@ async function seguirReserva(
   if (porHorario && pedido.horario) dados.periodo = formatarHoraMinuto(pedido.horario.h, pedido.horario.m);
   if (!porHorario && pedido.periodo) dados.periodo = pedido.periodo;
 
-  if (pedido.dataISO || pedido.diaTrocado) {
+  // Dos dois dias possíveis, se só um está aberto é ele que a pessoa confere, sabendo que o outro não dá.
+  const abertos = pedido.doisDias?.filter((dia) => !problemaComAData(config, dia)) ?? [];
+  const dataISO = pedido.dataISO ?? (abertos.length > 1 ? undefined : abertos[0] ?? pedido.doisDias?.[0]);
+  if (dataISO || pedido.diaTrocado || pedido.doisDias) {
     delete dados.data_reserva;
     delete dados.data_reserva_br;
   }
-  const problema = pedido.dataISO ? problemaComAData(config, pedido.dataISO) : null;
-  if (pedido.dataISO && !problema) {
-    dados.data_reserva = pedido.dataISO;
-    dados.data_reserva_br = formatarDataBR(paraDataSimplesDeISO(pedido.dataISO));
+  const problema = dataISO ? problemaComAData(config, dataISO) : null;
+  if (dataISO && !problema) {
+    dados.data_reserva = dataISO;
+    dados.data_reserva_br = formatarDataBR(paraDataSimplesDeISO(dataISO));
   }
   const mudou = Object.values(CAMPO_DA_ETAPA).filter((campo) => dados[campo] !== antes[campo]);
 
   if (pedido.diaTrocado) {
-    await perguntarQualDosDoisDias(r, pedido.diaTrocado);
+    await perguntarODiaTrocado(r, pedido.diaTrocado);
+    return;
+  }
+  if (abertos.length > 1 && !dataISO) {
+    await perguntarQualDosDoisDias(r, `Só pra não errar: qual ${NOMES_DOS_DIAS[diaDaSemanaDe(abertos[0])]}?`, abertos);
     return;
   }
 
@@ -949,9 +1022,11 @@ async function seguirReserva(
     return;
   }
 
-  const dataNova = mudou.includes("data_reserva") || r.etapa === "conferir_data";
-  if (dataNova && !opcoes.dataConferida && dados.data_reserva > somarDiasISO(hoje, DIAS_SEM_CONFERIR)) {
-    await irPara(r, "conferir_data", aviso);
+  const longe = dados.data_reserva > somarDiasISO(hoje, DIAS_SEM_CONFERIR);
+  const porConferir = pedido.doisDias || (mudou.includes("data_reserva") ? longe : r.etapa === "conferir_data");
+  if (porConferir && !opcoes.dataConferida) {
+    const outroDia = pedido.doisDias?.find((dia) => dia !== dados.data_reserva);
+    await irPara(r, "conferir_data", [outroDia && problemaComAData(config, outroDia), aviso].filter(Boolean).join("\n\n"));
     return;
   }
 
@@ -1003,26 +1078,29 @@ function encaixarNaJanela(horario: string, janela: JanelaHorarioDoDia): string |
   return pedido < 12 * 60 && cabe(aNoite) ? formatarHoraMinuto(Math.floor(aNoite / 60), aNoite % 60) : null;
 }
 
-/** "Sábado, 20/12" quando 20/12 é domingo: pergunta com os dois dias em botão. */
-async function perguntarQualDosDoisDias(r: Andamento, { dataISO, diaFalado }: { dataISO: string; diaFalado: number }) {
+async function perguntarQualDosDoisDias(r: Andamento, pergunta: string, dias: string[]) {
+  await salvarEtapa(r, "data_customizada");
+  await dizer(
+    r,
+    [pergunta],
+    dias.map((dia) => {
+      const nome = nomeDoDia(dia);
+      return { titulo: nome[0].toUpperCase() + nome.slice(1), payload: RESERVA_DIA + dia };
+    })
+  );
+}
+
+/** "Sábado, 20/12" quando 20/12 é domingo. */
+async function perguntarODiaTrocado(r: Andamento, { dataISO, diaFalado }: { dataISO: string; diaFalado: number }) {
   // O dia falado mais perto da data escrita.
   const distancia = ((diaFalado - diaDaSemanaDe(dataISO) + 10) % 7) - 3;
   const maisPerto = somarDiasISO(dataISO, distancia);
   const outroDia = maisPerto < hojeEmSaoPauloISO() ? somarDiasISO(maisPerto, 7) : maisPerto;
-  const botao = (dia: string) => {
-    const nome = nomeDoDia(dia);
-    return { titulo: nome[0].toUpperCase() + nome.slice(1), payload: `${RESERVA_DIA}${dia}` };
-  };
   const dias = [outroDia, dataISO].sort();
   r.dados.dias_em_duvida = dias;
-  await salvarEtapa(r, "data_customizada");
 
   const [nome, data] = nomeDoDia(dataISO).split(", ");
-  await dizer(
-    r,
-    [`${data} é ${nome}, e você falou ${NOMES_DOS_DIAS[diaFalado]}. Qual dos dois dias?`],
-    dias.map(botao)
-  );
+  await perguntarQualDosDoisDias(r, `${data} é ${nome}, e você falou ${NOMES_DOS_DIAS[diaFalado]}. Qual dos dois dias?`, dias);
 }
 
 /** Toque num botão nosso, no mesmo formato do que é lido de um texto. */
@@ -1043,6 +1121,7 @@ function mudaAlgo({ config, dados }: Andamento, pedido: PedidoEntendido): boolea
       : pedido.periodo;
   return Boolean(
     pedido.diaTrocado ||
+      pedido.doisDias ||
       (pedido.dataISO && pedido.dataISO !== dados.data_reserva) ||
       (pedido.pessoas && pedido.pessoas !== dados.quantidade_pessoas) ||
       (pedido.whatsapp && pedido.whatsapp !== dados.whatsapp) ||
@@ -1117,14 +1196,21 @@ async function continuarFluxo(r: Andamento, textoDaMensagem: string | undefined,
     escrito &&
     !/\d/.test(escrito) &&
     dados.dias_em_duvida?.find((dia: string) => normalizar(escrito).includes(normalizar(NOMES_DOS_DIAS[diaDaSemanaDe(dia)]).split("-")[0]));
-  if (diaEscolhido) pedido.dataISO = diaEscolhido;
+  if (diaEscolhido) {
+    pedido.dataISO = diaEscolhido;
+    delete pedido.doisDias;
+  }
   delete dados.dias_em_duvida;
+  // "4 pessoas no sábado", com um dos dois já escolhido: é o mesmo dia. Só um "não, sábado que vem" reabre.
+  if (pedido.doisDias?.includes(dados.data_reserva) && (etapa !== "confirmacao" || interpretarSimNao(undefined, escrito))) {
+    delete pedido.doisDias;
+  }
 
   switch (etapa) {
     case "conferir_data": {
       const certa =
         botao === RESERVA_DATA_CERTA ? true : botao === RESERVA_DATA_OUTRO ? false : interpretarSimNao(undefined, escrito);
-      const mesmaData = !pedido.diaTrocado && (!pedido.dataISO || pedido.dataISO === dados.data_reserva);
+      const mesmaData = !pedido.diaTrocado && !pedido.doisDias && (!pedido.dataISO || pedido.dataISO === dados.data_reserva);
       if (certa === false && mesmaData) {
         await perguntarOutroDia(r);
         return;
@@ -1162,8 +1248,13 @@ async function continuarFluxo(r: Andamento, textoDaMensagem: string | undefined,
         return;
       }
 
-      const lotou = await finalizarReserva(r);
-      if (!(lotou && (await oferecerListaDeEspera(r)))) await encerrar(r);
+      const { falhou, lotado } = await finalizarReserva(r);
+      if (falhou) {
+        // A conversa fica, e o mesmo "Sim, confirmar" já vale de novo (sem isto, 30 s de toque ignorado).
+        await admin.from("chatbot_conversations").update({ ultima_assinatura_processada: null }).eq("id", conversaId);
+        return;
+      }
+      if (!(lotado && (await oferecerListaDeEspera(r)))) await encerrar(r);
       return;
     }
 
@@ -1353,8 +1444,7 @@ export function dataAindaAceitaReserva(config: any, dataISO: string, periodo?: s
   return agora.hora < 20;
 }
 
-/** Devolve true quando não coube: as últimas vagas foram embora enquanto a pessoa respondia. */
-async function finalizarReserva({ admin, conta, idDoCliente, dados }: Andamento): Promise<boolean> {
+async function finalizarReserva({ admin, conta, idDoCliente, dados }: Andamento) {
   const resultado = await prepararConfirmacaoDeReserva(admin, conta.id, {
     nome: dados.nome ?? null,
     username: dados.username ?? null,
@@ -1375,7 +1465,7 @@ async function finalizarReserva({ admin, conta, idDoCliente, dados }: Andamento)
     await sincronizarComPlanilha(admin, resultado.config, resultado.reservaId, dados);
   }
   if (resultado.ok) await encerrarEspera(admin, conta.id, idDoCliente, dados.data_reserva, "atendida");
-  return Boolean(resultado.lotado);
+  return resultado;
 }
 
 /**
@@ -1404,8 +1494,26 @@ export async function prepararConfirmacaoDeReserva(
   },
   // Só a equipe pode passar da lotação, depois de avisada (/api/reservas/nova). Direct e link, nunca.
   { acimaDaLotacao = false }: { acimaDaLotacao?: boolean } = {}
-): Promise<{ ok: boolean; mensagem: string; reservaId?: string; config: any; lotado?: boolean }> {
-  const { data: config } = await buscarConfig(admin, accountId);
+): Promise<{
+  ok: boolean;
+  mensagem: string;
+  reservaId?: string;
+  config: any;
+  /** As últimas vagas foram embora enquanto a pessoa respondia. */
+  lotado?: boolean;
+  /** O banco não respondeu: nada foi gravado, dá pra tentar de novo. */
+  falhou?: boolean;
+}> {
+  const { data: config, error: erroAoBuscarConfig } = await buscarConfig(admin, accountId);
+  const falha = {
+    ok: false,
+    falhou: true,
+    config,
+    mensagem:
+      "Deu um probleminha aqui pra registrar sua reserva — pode tentar de novo em alguns minutos? Se persistir, chama a gente direto.",
+  };
+  // Sem a configuração não dá pra saber a lotação: gravar assim podia passar do limite.
+  if (erroAoBuscarConfig) return falha;
 
   // Último cinto de segurança contra reserva com data passada — a reserva externa (/api/r/[slug]/
   // reservar) já recusa isso antes de chegar aqui, e o fluxo do Instagram agora também recusa na
@@ -1458,12 +1566,7 @@ export async function prepararConfirmacaoDeReserva(
 
   if (erroAoSalvar || !gravacao) {
     console.error("Falha ao salvar reserva no banco:", erroAoSalvar);
-    return {
-      ok: false,
-      config,
-      mensagem:
-        "Deu um probleminha aqui pra registrar sua reserva — pode tentar de novo em alguns minutos? Se persistir, chama a gente direto.",
-    };
+    return falha;
   }
 
   if (gravacao.situacao === "lotado") {

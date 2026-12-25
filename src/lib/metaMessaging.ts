@@ -43,7 +43,7 @@ export async function enviarMensagemDirect(
   igsidDoCliente: string,
   texto: string
 ): Promise<void> {
-  // Acima de 1.000 caracteres a Meta recusa a mensagem: manda em partes, na ordem.
+  // Acima de 1.000 bytes a Meta recusa a mensagem: manda em partes, na ordem.
   for (const parte of dividirMensagemLonga(texto)) {
     await enviarUmaMensagemDirect(tokenDaConta, igsidDoCliente, parte);
   }
