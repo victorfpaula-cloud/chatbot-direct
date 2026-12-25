@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { FormularioDeEdicaoDeReserva } from "./FormularioDeEdicaoDeReserva";
 import { BotaoExcluirReserva } from "./BotaoExcluirReserva";
 import { GorroDeNatal } from "./GorroDeNatal";
@@ -29,13 +29,8 @@ export type Reserva = {
   confirmado_em: string;
   // Foto cadastrada à mão direto no banco (chatbot_reservations.foto_manual_url) — cobre reservas
   // cuja foto nunca vai dar pra buscar ao vivo (ex.: "manual:...", ou contato apagado da
-  // SendPulse depois). Só relevante na tela "Hoje" (ver PainelDeReservas.tsx), igual
-  // fotoDePerfilUrl abaixo.
+  // SendPulse depois). Só relevante na tela "Hoje" (ver FotoAoVivo.tsx).
   foto_manual_url?: string | null;
-  // Só vem preenchida na tela "Hoje" (busca ao vivo na Meta, ver PainelDeReservas.tsx) — nas
-  // outras telas (Antigas/Futuras) fica undefined de propósito, pra não pesar com reservas em
-  // volume bem maior.
-  fotoDePerfilUrl?: string | null;
   // "Check-in" feito pelo funcionário (botão Confirmar/Chegou) — ver BotaoConfirmarPresenca.tsx.
   presenca_confirmada: boolean;
   // Só preenchido no modo "Todos os restaurantes" (ver PainelDeReservas.tsx) — nome da conta dona
@@ -105,10 +100,13 @@ export function formatarDataCurta(iso: string): string {
 
 export function CartaoDeReserva({
   reserva,
+  foto,
   hrefAtualizar,
   indice = 0,
 }: {
   reserva: Reserva;
+  /** Só na tela "Hoje" (ver FotoAoVivo.tsx). Entra por cima do ícone quando chega. */
+  foto?: ReactNode;
   hrefAtualizar: string;
   /** Só pra escalonar a animação de entrada (cada reserva aparece um pouquinho depois da
    * anterior) — não afeta nada visual além disso. */
@@ -162,36 +160,28 @@ export function CartaoDeReserva({
       <div className="flex items-center gap-3">
         {/* Wrapper do tamanho do avatar: é onde o gorrinho de Natal se pendura (só em dezembro). */}
         <div className="relative h-12 w-12 shrink-0 self-start">
-          {reserva.fotoDePerfilUrl ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img
-              src={reserva.fotoDePerfilUrl}
-              alt=""
-              className="h-full w-full rounded-full object-cover"
-            />
-          ) : (
-            <div
-              className={
-                confirmado
-                  ? "flex h-full w-full items-center justify-center rounded-full border border-white/5 bg-white/[0.03] text-white/30"
-                  : "flex h-full w-full items-center justify-center rounded-full border border-indigo-400/25 bg-indigo-500/30 text-indigo-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.2)]"
-              }
+          <div
+            className={
+              confirmado
+                ? "flex h-full w-full items-center justify-center rounded-full border border-white/5 bg-white/[0.03] text-white/30"
+                : "flex h-full w-full items-center justify-center rounded-full border border-indigo-400/25 bg-indigo-500/30 text-indigo-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.2)]"
+            }
+          >
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth={2}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              className="h-6 w-6"
+              aria-hidden="true"
             >
-              <svg
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth={2}
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                className="h-6 w-6"
-                aria-hidden="true"
-              >
-                <circle cx="12" cy="8" r="4" />
-                <path d="M4 20.5c0-4.14 3.58-7.5 8-7.5s8 3.36 8 7.5" />
-              </svg>
-            </div>
-          )}
+              <circle cx="12" cy="8" r="4" />
+              <path d="M4 20.5c0-4.14 3.58-7.5 8-7.5s8 3.36 8 7.5" />
+            </svg>
+          </div>
+          {foto}
           <GorroDeNatal apagado={confirmado} />
         </div>
 
@@ -315,11 +305,14 @@ export type LimitesPorPeriodo = { almoco: number | null; jantar: number | null }
 export function CartaoDePeriodo({
   periodo,
   reservas,
+  fotos,
   limites,
   hrefAtualizar,
 }: {
   periodo: string;
   reservas: Reserva[];
+  /** Por id da reserva. */
+  fotos?: Record<string, ReactNode>;
   limites: LimitesPorPeriodo;
   hrefAtualizar: string;
 }) {
@@ -396,7 +389,13 @@ export function CartaoDePeriodo({
 
       <div className="mt-4 flex flex-col gap-3">
         {reservas.map((reserva, indice) => (
-          <CartaoDeReserva key={reserva.id} reserva={reserva} hrefAtualizar={hrefAtualizar} indice={indice} />
+          <CartaoDeReserva
+            key={reserva.id}
+            reserva={reserva}
+            foto={fotos?.[reserva.id]}
+            hrefAtualizar={hrefAtualizar}
+            indice={indice}
+          />
         ))}
       </div>
     </div>

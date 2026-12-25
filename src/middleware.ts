@@ -5,15 +5,13 @@ import { verificarSessaoAdmin } from "@/lib/sessaoAdmin";
 import {
   NOME_DO_COOKIE_DE_SESSAO,
   NOME_DO_COOKIE_DE_VERIFICACAO,
-  NOME_DO_COOKIE_DE_CONTA_ATIVA,
-  NOME_DO_COOKIE_DE_PAUSA_FLASH,
   NOME_DO_HEADER_DE_CARIMBO,
-  criarCarimboDeContaAtiva,
   criarCarimboDeVerificacao,
-  lerCarimboDeContaAtiva,
   lerCarimboDeVerificacao,
   validarSessaoDeFuncionario,
 } from "@/lib/funcionarios-cookie";
+import { CABECALHO_DE_CONTA_PAUSADA, CABECALHO_DE_VIDEO, COOKIE_DO_VIDEO, abreComVideo } from "@/lib/aberturaDoApp";
+import { hojeEmSaoPauloISO } from "@/lib/datas";
 
 /**
  * Exige login em todo o painel (/contas e tudo dentro dele — configuração do Gemini, palavras-
@@ -44,7 +42,7 @@ import {
  * fora de propósito). O Victor continua vendo essas mesmas telas com a sessão normal dele.
  * Se a conta for pausada (botão "Pausar" em /contas), a sessão do funcionário passa a contar como
  * inválida também — mesmo quem já estava logado é redirecionado pro login com uma mensagem
- * específica (`validarSessaoDeFuncionario`, em src/lib/funcionarios-cookie.ts).
+ * específica (`exigirContaAtiva`, em src/lib/contaDaEquipe.ts).
  *
  * Falha "aberta" (deixa passar sem exigir login) só se faltar configurar
  * `NEXT_PUBLIC_SUPABASE_ANON_KEY` — evita derrubar o site inteiro por um esquecimento de
@@ -59,30 +57,41 @@ import {
 // da página de reserva certa.
 const DOMINIOS_DA_RESERVA_EXTERNA = ["automesa.com.br", "www.automesa.com.br"];
 
-/**
- * Marca a resposta de redirecionamento com o cookie que avisa reservas/layout.tsx pra não montar
- * a splash em vídeo/atmosfera/banner de instalar por cima da tela de "conta pausada" — pedido do
- * Victor pra parecer um link quebrado de verdade, sem nem o app "abrir" visualmente antes do erro.
- * maxAge bem curto de propósito: só precisa sobreviver o tempo desse ÚNICO redirect.
- */
-function marcarPausaFlash(resposta: NextResponse) {
-  resposta.cookies.set(NOME_DO_COOKIE_DE_PAUSA_FLASH, "1", {
-    httpOnly: true,
-    secure: true,
-    sameSite: "lax",
-    path: "/reservas",
-    maxAge: 10,
-  });
+function noDominioProprio(request: NextRequest): boolean {
+  const host = request.headers.get("host") ?? "";
+  return DOMINIOS_DA_RESERVA_EXTERNA.some((dominio) => host === dominio || host.startsWith(`${dominio}:`));
 }
 
 export async function middleware(request: NextRequest) {
-  const host = request.headers.get("host") ?? "";
+  const { pathname } = request.nextUrl;
+  // automesa.com.br/login é a entrada da equipe; no outro domínio é a do painel, que não tem vídeo.
+  const telaDaEquipe = /^\/reservas(\/|$)/.test(pathname) || (pathname === "/login" && noDominioProprio(request));
+  const comVideo = telaDaEquipe && abreComVideo(request.headers, request.cookies.get(COOKIE_DO_VIDEO)?.value);
+  if (comVideo) request.headers.set(CABECALHO_DE_VIDEO, "1");
+  else request.headers.delete(CABECALHO_DE_VIDEO);
+
+  const resposta = await controlarAcesso(request);
+
+  // Redirecionamento não mostra nada: o vídeo fica pra página de destino.
+  if (comVideo && !resposta.headers.has("location")) {
+    resposta.cookies.set(COOKIE_DO_VIDEO, hojeEmSaoPauloISO(), {
+      httpOnly: true,
+      secure: true,
+      sameSite: "lax",
+      path: "/",
+      maxAge: 60 * 60 * 24 * 2,
+    });
+  }
+  return resposta;
+}
+
+async function controlarAcesso(request: NextRequest): Promise<NextResponse> {
   // true só quando o caminho foi trocado por baixo dos panos (ver bloco abaixo) e ainda falta
   // devolver isso como rewrite lá na isenção de login — reserva externa (/r/[slug]) já devolve
   // direto ali embaixo, não precisa dessa flag.
   let precisaReescrever = false;
 
-  if (DOMINIOS_DA_RESERVA_EXTERNA.some((dominio) => host === dominio || host.startsWith(`${dominio}:`))) {
+  if (noDominioProprio(request)) {
     const caminhoOriginal = request.nextUrl.pathname;
 
     // automesa.com.br/login — porta de entrada dos funcionários nesse domínio novo, mesmo login de
@@ -131,7 +140,12 @@ export async function middleware(request: NextRequest) {
     pathname === "/reservas/login" ||
     pathname === "/api/reservas/login"
   ) {
-    return precisaReescrever ? NextResponse.rewrite(request.nextUrl) : NextResponse.next();
+    // Conta pausada: o layout mostra só o aviso, sem vídeo nem fundo. Pedido do Victor pra parecer um
+    // link quebrado de verdade, sem o app nem "abrir" visualmente.
+    if (request.nextUrl.searchParams.get("indisponivel") === "1") {
+      request.headers.set(CABECALHO_DE_CONTA_PAUSADA, "1");
+    }
+    return precisaReescrever ? NextResponse.rewrite(request.nextUrl, { request }) : NextResponse.next({ request });
   }
 
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -179,7 +193,6 @@ export async function middleware(request: NextRequest) {
   if (ehRotaDeReservas) {
     const tokenDeSessao = request.cookies.get(NOME_DO_COOKIE_DE_SESSAO)?.value;
     const segredoDoCarimbo = process.env.FUNCIONARIO_SESSAO_SECRET;
-    const admin = criarClienteAdmin();
 
     // Caminho rápido: já tem um carimbo de IDENTIDADE válido (confirmado no banco há menos de 7
     // dias, ver JANELA_DE_CONFIANCA_MS em funcionarios-cookie.ts) — segue sem reconsultar quem é a
@@ -196,74 +209,23 @@ export async function middleware(request: NextRequest) {
       const headersComCarimbo = new Headers(request.headers);
       headersComCarimbo.set(NOME_DO_HEADER_DE_CARIMBO, request.cookies.get(NOME_DO_COOKIE_DE_VERIFICACAO)!.value);
 
-      // Identidade OK — falta só saber se a conta continua ativa "recente o bastante" (até ~45s,
-      // bem dentro do "até 1 minuto" combinado com o Victor pra cortar acesso de quem foi pausado
-      // por falta de pagamento). Isso ANTES rodava em toda página, sem cache nenhum (lento) — e uma
-      // falha passageira nessa consulta derrubava a pessoa pro login na hora, parecendo um bug de
-      // "desloga sozinho". Agora só consulta de novo quando esse carimbo curto vence, e uma falha
-      // aqui FALHA ABERTO (não desloga ninguém) em vez de barrar por engano.
-      const contaAindaConfirmadaAtiva = await lerCarimboDeContaAtiva(
-        request.cookies.get(NOME_DO_COOKIE_DE_CONTA_ATIVA)?.value,
-        carimboExistente.contaId,
-        segredoDoCarimbo
-      );
-      if (contaAindaConfirmadaAtiva) {
-        return NextResponse.next({ request: { headers: headersComCarimbo } });
-      }
-
-      const { data: contaAtual, error: erroAoConferirAtiva } = await admin
-        .from("chatbot_accounts")
-        .select("active")
-        .eq("id", carimboExistente.contaId)
-        .maybeSingle();
-
-      if (contaAtual && !contaAtual.active) {
-        const destino = request.nextUrl.clone();
-        destino.pathname = "/reservas/login";
-        destino.searchParams.set("indisponivel", "1");
-        const respostaDePausa = NextResponse.redirect(destino);
-        respostaDePausa.cookies.delete(NOME_DO_COOKIE_DE_VERIFICACAO);
-        respostaDePausa.cookies.delete(NOME_DO_COOKIE_DE_CONTA_ATIVA);
-        marcarPausaFlash(respostaDePausa);
-        return respostaDePausa;
-      }
-
-      if (erroAoConferirAtiva) {
-        console.error("Falha ao conferir se a conta segue ativa — deixando passar (falha aberta).", erroAoConferirAtiva);
-      }
-
-      // Ativa de verdade (ou não deu pra confirmar — mesmo raciocínio de falha aberta acima):
-      // renova o carimbo curto por mais ~45s, evitando bater no banco de novo no próximo clique.
-      const respostaOk = NextResponse.next({ request: { headers: headersComCarimbo } });
-      if (segredoDoCarimbo) {
-        const novoCarimboDeAtiva = await criarCarimboDeContaAtiva(carimboExistente.contaId, segredoDoCarimbo);
-        respostaOk.cookies.set(NOME_DO_COOKIE_DE_CONTA_ATIVA, novoCarimboDeAtiva, {
-          httpOnly: true,
-          secure: true,
-          sameSite: "lax",
-          path: "/",
-          maxAge: 60,
-        });
-      }
-      return respostaOk;
+      // Se a conta foi pausada, quem barra é exigirContaAtiva (páginas) e resolverAutorDaAcao (rotas),
+      // que rodam ao lado do banco. Aqui nenhuma consulta: esta porta fica longe dele.
+      return NextResponse.next({ request: { headers: headersComCarimbo } });
     }
 
     // Caminho lento: consulta de verdade no banco (já confere identidade E "active" nesse mesmo
     // instante) — acontece na primeira vez, quando o carimbo de identidade vence, ou se a
     // máquina/config não tiver o segredo configurado.
-    const resultado = await validarSessaoDeFuncionario(admin, tokenDeSessao);
+    const resultado = await validarSessaoDeFuncionario(criarClienteAdmin(), tokenDeSessao);
 
     if (resultado.valida) {
       const headersComCarimbo = new Headers(request.headers);
       let novoCarimbo: string | null = null;
-      let novoCarimboDeAtiva: string | null = null;
 
       if (segredoDoCarimbo && tokenDeSessao) {
         novoCarimbo = await criarCarimboDeVerificacao(tokenDeSessao, resultado.dados, segredoDoCarimbo);
         headersComCarimbo.set(NOME_DO_HEADER_DE_CARIMBO, novoCarimbo);
-        // Acabou de confirmar "active" no banco agora mesmo — aproveita e já gera o carimbo curto
-        // também, evitando uma consulta extra logo no próximo clique.
-        novoCarimboDeAtiva = await criarCarimboDeContaAtiva(resultado.dados.contaId, segredoDoCarimbo);
       }
 
       const respostaValida = NextResponse.next({ request: { headers: headersComCarimbo } });
@@ -275,15 +237,6 @@ export async function middleware(request: NextRequest) {
           path: "/",
           maxAge: 60 * 60 * 24 * 30, // mesma validade do cookie de sessão — o carimbo em si já
           // tem sua própria janela de confiança mais curta checada em lerCarimboDeVerificacao.
-        });
-      }
-      if (novoCarimboDeAtiva) {
-        respostaValida.cookies.set(NOME_DO_COOKIE_DE_CONTA_ATIVA, novoCarimboDeAtiva, {
-          httpOnly: true,
-          secure: true,
-          sameSite: "lax",
-          path: "/",
-          maxAge: 60,
         });
       }
       return respostaValida;
@@ -300,10 +253,6 @@ export async function middleware(request: NextRequest) {
     // Carimbo de uma sessão que acabou de se provar inválida/pausada não serve mais — limpa pra
     // não ficar tentando de novo no próximo request com o mesmo resultado.
     respostaDeRedirecionamento.cookies.delete(NOME_DO_COOKIE_DE_VERIFICACAO);
-    respostaDeRedirecionamento.cookies.delete(NOME_DO_COOKIE_DE_CONTA_ATIVA);
-    if (resultado.motivo === "conta_pausada") {
-      marcarPausaFlash(respostaDeRedirecionamento);
-    }
     return respostaDeRedirecionamento;
   }
 

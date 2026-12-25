@@ -3,6 +3,8 @@ import { Fraunces, Outfit } from "next/font/google";
 import { criarClienteAdmin } from "@/lib/supabase/admin";
 import { buscarContaPorSlug, montarConfigPublica, slugPertenceAContaPausada } from "@/lib/reservaExterna";
 import { ExperienciaReserva } from "./ExperienciaReserva";
+import { DefinicoesDoVidroLiquidoExterno } from "./VidroLiquido";
+import { navegadorMostraVidro } from "@/lib/vidro";
 
 // Sempre busca a config na hora — nunca cacheia, porque uma mudança de horário/capacidade feita
 // no painel (mesmas colunas usadas pelo fluxo do Instagram) tem que valer aqui imediatamente.
@@ -49,7 +51,11 @@ export default async function PaginaReservaExterna({ params }: { params: Promise
 
   return (
     <div className={`${fraunces.variable} ${outfit.variable}`}>
-      <ExperienciaReserva slug={slug} config={config} />
+      <ExperienciaReserva
+        slug={slug}
+        config={config}
+        vidro={navegadorMostraVidro() ? <DefinicoesDoVidroLiquidoExterno /> : null}
+      />
     </div>
   );
 }

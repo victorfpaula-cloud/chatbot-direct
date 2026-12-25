@@ -1,10 +1,9 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import gsap from "gsap";
 import styles from "./experiencia.module.css";
 import type { ConfigPublica } from "@/lib/reservaExterna";
-import { DefinicoesDoVidroLiquidoExterno } from "./VidroLiquido";
 
 // Reserva externa (link público /r/[slug], fora do Instagram) — mesma lógica de perguntas e as
 // MESMAS regras de horário/capacidade do fluxo do Direct (ver src/lib/reservas.ts e
@@ -47,7 +46,16 @@ function parseHorarioLivreCliente(texto: string): { h: number; m: number } | nul
   return { h, m };
 }
 
-export function ExperienciaReserva({ slug, config }: { slug: string; config: ConfigPublica }) {
+export function ExperienciaReserva({
+  slug,
+  config,
+  vidro,
+}: {
+  slug: string;
+  config: ConfigPublica;
+  /** O desenho da borda de vidro, que o servidor só manda pra navegador que mostra (lib/vidro.ts). */
+  vidro: ReactNode;
+}) {
   const raizRef = useRef<HTMLDivElement>(null);
   // Link de foto da Meta pode ter vencido entre a hora que a página buscou e a hora que o
   // navegador tenta carregar — igual já tratamos em AvatarConta.tsx, esconde em vez de mostrar
@@ -834,7 +842,7 @@ export function ExperienciaReserva({ slug, config }: { slug: string; config: Con
   if (!config.aceitaReservas) {
     return (
       <div ref={raizRef} className={styles.pagina} style={estiloDaPaleta}>
-        <DefinicoesDoVidroLiquidoExterno />
+        {vidro}
         <div className={styles.atmosfera}>
           <div className={styles.brilhoWrap} id="bw1">
             <div className={`${styles.brilhoOrbe} ${styles.o1}`} />
@@ -859,7 +867,7 @@ export function ExperienciaReserva({ slug, config }: { slug: string; config: Con
 
   return (
     <div ref={raizRef} className={styles.pagina} style={estiloDaPaleta}>
-      <DefinicoesDoVidroLiquidoExterno />
+      {vidro}
       <div className={styles.atmosfera}>
         <div className={styles.brilhoWrap} id="bw1">
           <div className={`${styles.brilhoOrbe} ${styles.o1}`} />

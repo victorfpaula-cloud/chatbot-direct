@@ -1,12 +1,8 @@
-import { cookies, headers } from "next/headers";
+import type { ReactNode } from "react";
+import { cookies } from "next/headers";
 import { criarClienteAdmin } from "@/lib/supabase/admin";
-import {
-  NOME_DO_COOKIE_DE_SESSAO,
-  NOME_DO_HEADER_DE_CARIMBO,
-  lerCarimboDeVerificacao,
-} from "@/lib/funcionarios-cookie";
-import { buscarFotoDePerfilDoCliente, buscarFotoDePerfilPorUsername } from "@/lib/metaMessaging";
-import { buscarFotoDePerfilPelaApiDaSendPulse } from "@/lib/sendpulseApi";
+import { NOME_DO_COOKIE_DE_SESSAO } from "@/lib/funcionarios-cookie";
+import { exigirContaAtiva, lerFuncionarioDoCarimbo } from "@/lib/contaDaEquipe";
 import { hojeEmSaoPauloISO, somarDiasISO } from "@/lib/datas";
 import { BotaoSair } from "@/app/contas/BotaoSair";
 import { SeletorDeConta } from "./SeletorDeConta";
@@ -15,6 +11,7 @@ import { HistoricoSobDemanda } from "./HistoricoSobDemanda";
 import { ListaDeEspera } from "./ListaDeEspera";
 import { NotificacoesPush } from "./NotificacoesPush";
 import { FiltrosDropdown } from "./FiltrosDropdown";
+import { buscadorDeFotos } from "./FotoAoVivo";
 import {
   type Reserva,
   type LimitesPorPeriodo,
@@ -87,14 +84,8 @@ async function resolverContaDoFuncionario(
   const token = cookies().get(NOME_DO_COOKIE_DE_SESSAO)?.value;
   if (!token) return null;
 
-  // Caminho rápido: o middleware já validou a sessão (de verdade, no banco, ou via carimbo de
-  // confiança — ver funcionarios-cookie.ts) e repassou o resultado por header. Evita essa página
-  // consultar o banco de NOVO só pra saber a mesma coisa que o middleware acabou de descobrir.
-  const carimbo = await lerCarimboDeVerificacao(
-    headers().get(NOME_DO_HEADER_DE_CARIMBO) ?? undefined,
-    token,
-    process.env.FUNCIONARIO_SESSAO_SECRET
-  );
+  // Caminho rápido: o middleware já validou a sessão e repassou o resultado por header.
+  const carimbo = await lerFuncionarioDoCarimbo();
   if (carimbo) {
     return {
       conta: { id: carimbo.contaId, page_name: carimbo.pageName, instagram_username: carimbo.username },
@@ -138,18 +129,15 @@ export async function PainelDeReservas({
   searchParams: { conta?: string; de?: string; ate?: string; periodo?: string; busca?: string };
   modo: ModoDaTelaDeReservas;
 }) {
+  // Já conferido pelo layout (é a mesma consulta, sem repetir); aqui de novo porque um pedido só do
+  // conteúdo da página não passa pelo layout.
+  await exigirContaAtiva();
+
   const admin = criarClienteAdmin();
 
   const infoDoFuncionario = await resolverContaDoFuncionario(admin);
   const ehFuncionario = infoDoFuncionario !== null;
 
-  // "Conta pausada corta o acesso da equipe" é conferido no middleware agora (carimbo curto de
-  // ~45s + consulta leve só de "active" quando ele vence — ver src/middleware.ts e
-  // funcionarios-cookie.ts), não mais aqui. Achamos um bug sério nessa versão anterior: ela
-  // consultava o banco de NOVO em toda navegação (lenta) e, pior, qualquer falha passageira nessa
-  // consulta (rede, timeout) derrubava a pessoa pro login na hora — parecia estar "deslogando
-  // sozinho" sem motivo. O middleware falha aberto (deixa continuar) numa falha assim, em vez de
-  // barrar por engano.
   const { data: todasAsContasBrutas } = ehFuncionario
     ? { data: null }
     : await admin
@@ -194,6 +182,7 @@ export async function PainelDeReservas({
   const busca = searchParams.busca?.trim() ?? "";
 
   let reservas: Reserva[] = [];
+  let fotoDe: ((reserva: Reserva) => ReactNode) | null = null;
   const contagemPorDia = new Map<string, number>();
   let limites: LimitesPorPeriodo = { almoco: null, jantar: null };
   if (contaSelecionada && modoTodasAsContas) {
@@ -234,8 +223,7 @@ export async function PainelDeReservas({
       const { data } = await consulta;
       // Sem busca de foto de perfil ao vivo aqui de propósito — cada conta tem seu próprio token
       // de acesso, e essa tela já é "visão geral entre restaurantes", não precisa da foto de cada
-      // cliente pra cumprir esse papel (fotoDePerfilUrl fica undefined, cartão cai no ícone
-      // genérico de sempre — mesmo visual de quando a busca de foto falha numa conta normal).
+      // cliente pra cumprir esse papel (o cartão fica com o ícone genérico).
       reservas = (data ?? []).map((r) => ({ ...r, contaNome: nomePorConta.get((r as any).account_id) ?? null }));
     } else {
       let consultaLeve = admin
@@ -319,84 +307,8 @@ export async function PainelDeReservas({
         jantar: config?.reserva_limite_maximo_jantar ?? config?.reserva_limite_maximo ?? null,
       };
 
-      // Só nessa tela ("hoje", volume baixo — em média 3 a 5 reservas por dia, no máximo umas 20):
-      // busca a foto de perfil de verdade de cada cliente, ao vivo, sem guardar no banco. Uma
-      // chamada por @usuário único (não por reserva) pra não repetir à toa se a mesma pessoa tiver
-      // mais de uma reserva no dia.
-      //
-      // `instagram_scoped_id` vem em 4 formatos diferentes dependendo de como a reserva chegou:
-      // um IGSID de verdade da Meta (webhook direto), `sendpulse:<id>` (pela ponte, hoje
-      // decomissionada — só cobre reserva antiga), `manual:...` (reserva antiga migrada à mão) ou
-      // `externo:<uuid>` (reserva feita pelo link público /r/[slug] — sem conversa nenhuma no
-      // Direct por trás, então nunca tem foto pra buscar, igual "manual:..."). Cada um busca no
-      // lugar certo.
-      if (reservas.length > 0) {
-        // .filter(Boolean): reserva sem instagram_scoped_id (ex.: cadastrada manualmente sem
-        // vínculo com conversa nenhuma do Direct) quebrava a tela inteira aqui — ".startsWith" num
-        // id nulo lançava TypeError não tratado (visto em produção com uma reserva real da "Ana
-        // Luiza"). Mesmo filtro já usado em src/lib/lembreteDeReserva.ts pro mesmo motivo.
-        const idsUnicos = Array.from(new Set(reservas.map((r) => r.instagram_scoped_id).filter(Boolean)));
-        // Pra fallback por @usuário (ver abaixo): pega o primeiro @usuário salvo pra cada id único.
-        const usernamePorId = new Map<string, string | null>();
-        for (const r of reservas) {
-          if (!usernamePorId.has(r.instagram_scoped_id)) {
-            usernamePorId.set(r.instagram_scoped_id, r.cliente_instagram_username ?? null);
-          }
-        }
-
-        const fotosPorId = new Map<string, string | null>(
-          await Promise.all(
-            idsUnicos.map(async (id) => {
-              if (id.startsWith("manual:") || id.startsWith("externo:")) return [id, null] as const;
-              if (id.startsWith("sendpulse:")) {
-                const contatoId = id.slice("sendpulse:".length);
-                const fotoPelaSendPulse = await buscarFotoDePerfilPelaApiDaSendPulse(contatoId);
-                if (fotoPelaSendPulse) return [id, fotoPelaSendPulse] as const;
-
-                // Contato pode ter sido apagado no painel da SendPulse (ex.: limpeza manual) — nesse
-                // caso a busca acima sempre falha, mesmo a reserva sendo antiga e válida. Com o
-                // @usuário já salvo na reserva, tenta achar a foto direto pela Graph API (Business
-                // Discovery), sem depender da SendPulse ter esse contato vivo.
-                const username = usernamePorId.get(id);
-                if (username && contaComToken?.access_token && contaComToken.instagram_user_id) {
-                  return [
-                    id,
-                    await buscarFotoDePerfilPorUsername(
-                      contaComToken.access_token,
-                      contaComToken.instagram_user_id,
-                      username
-                    ),
-                  ] as const;
-                }
-                return [id, null] as const;
-              }
-              if (!contaComToken?.access_token) return [id, null] as const;
-              const fotoPeloIGSID = await buscarFotoDePerfilDoCliente(contaComToken.access_token, id);
-              if (fotoPeloIGSID) return [id, fotoPeloIGSID] as const;
-
-              // O campo profile_picture_url pela conversa (IGSID) costuma vir vazio pra conta
-              // pessoal comum — tenta achar pelo @usuário via Business Discovery, que às vezes
-              // funciona mesmo quando o outro não funcionou (perfil privado continua sem solução:
-              // nenhum dos dois caminhos expõe foto de conta privada, é limitação da própria Meta).
-              const username = usernamePorId.get(id);
-              if (username && contaComToken.instagram_user_id) {
-                return [
-                  id,
-                  await buscarFotoDePerfilPorUsername(contaComToken.access_token, contaComToken.instagram_user_id, username),
-                ] as const;
-              }
-              return [id, null] as const;
-            })
-          )
-        );
-        // foto_manual_url (cadastrada à mão direto no banco) sempre vence a busca ao vivo — é
-        // exatamente pra cobrir os casos em que essa busca nunca vai funcionar (reserva
-        // "manual:...", ou contato apagado da SendPulse depois).
-        reservas = reservas.map((r) => ({
-          ...r,
-          fotoDePerfilUrl: r.foto_manual_url ?? fotosPorId.get(r.instagram_scoped_id) ?? null,
-        }));
-      }
+      // Só nessa tela: são poucas reservas por dia (3 a 5 em média, umas 20 no máximo).
+      fotoDe = buscadorDeFotos(contaComToken);
     } else {
       // Antigas/Futuras: intervalo pode ser grande (30 dias pra trás, ou todas as reservas
       // futuras sem teto) — busca só o suficiente pra montar o cabeçalho de cada dia (contagem),
@@ -826,15 +738,19 @@ export async function PainelDeReservas({
 
           const corpoDoDia = (
             <div className="divide-y divide-neutral-800">
-              {periodosOrdenados.map((periodo) => (
-                <CartaoDePeriodo
-                  key={periodo}
-                  periodo={periodo}
-                  reservas={grupoDeData.get(periodo)!}
-                  limites={limites}
-                  hrefAtualizar={hrefAtualizar}
-                />
-              ))}
+              {periodosOrdenados.map((periodo) => {
+                const doPeriodo = grupoDeData.get(periodo)!;
+                return (
+                  <CartaoDePeriodo
+                    key={periodo}
+                    periodo={periodo}
+                    reservas={doPeriodo}
+                    fotos={fotoDe ? Object.fromEntries(doPeriodo.map((r) => [r.id, fotoDe!(r)])) : undefined}
+                    limites={limites}
+                    hrefAtualizar={hrefAtualizar}
+                  />
+                );
+              })}
             </div>
           );
 

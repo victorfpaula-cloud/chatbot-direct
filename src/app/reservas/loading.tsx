@@ -4,7 +4,7 @@
  * dados terminar. Também é o que a pessoa vê ao trocar de tela (Antigas/Hoje/Futuras, editar uma
  * reserva) — a splash em vídeo (SplashReservas.tsx) fica reservada só pra abertura de verdade do
  * app, então aqui é só essa barrinha fina mesmo, no mesmo espírito da já usada no painel
- * administrativo (ver src/app/loading.tsx). Mesma cor de fundo da splash e do manifest — zero
+ * administrativo (ver src/app/contas/loading.tsx). Mesma cor de fundo da splash e do manifest — zero
  * flash de cor no meio do caminho.
  */
 export default function CarregandoReservas() {

@@ -44,7 +44,7 @@ export default function RootLayout({
           Tela de abertura com o logo — aparece SÓ na primeira vez que o site é aberto numa aba
           (guardado em sessionStorage, então some sozinha e não volta a aparecer enquanto você
           navega entre as páginas na mesma aba). Nas trocas de página depois disso, quem aparece é
-          só a barrinha fina de carregamento (`src/app/loading.tsx`), bem mais discreta.
+          só a barrinha fina de carregamento (`src/app/contas/loading.tsx`), bem mais discreta.
         */}
         <div
           id="cd-splash"

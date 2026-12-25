@@ -1,5 +1,6 @@
 import { Outfit } from "next/font/google";
 import { DefinicoesDoVidroLiquidoContas } from "./VidroLiquido";
+import { navegadorMostraVidro } from "@/lib/vidro";
 
 // Mesma fonte já usada em /reservas, agora também no painel administrativo — não muda nada na
 // área de reservas nem na raiz do site (root layout continua com a fonte padrão pra /login etc).
@@ -55,7 +56,7 @@ export default function ContasLayout({ children }: { children: React.ReactNode }
       </div>
 
       <div className="relative z-10">{children}</div>
-      <DefinicoesDoVidroLiquidoContas />
+      {navegadorMostraVidro() && <DefinicoesDoVidroLiquidoContas />}
     </div>
   );
 }
