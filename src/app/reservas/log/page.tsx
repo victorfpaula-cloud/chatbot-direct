@@ -31,6 +31,7 @@ function formatarDataHora(iso: string): string {
 // funcionário (ver src/middleware.ts: cai no ramo que exige a sessão normal do Supabase Auth).
 const ROTULO_DA_ACAO: Record<string, string> = {
   excluido: "Excluído",
+  cancelado: "Cancelado",
   criado: "Criado",
   restaurado: "Restaurado",
   "presença confirmada": "Chegou",
@@ -105,7 +106,7 @@ export default async function LogDeReservasPage({
               </span>
               <span
                 className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${
-                  linha.acao === "excluido"
+                  linha.acao === "excluido" || linha.acao === "cancelado"
                     ? "border-red-900 bg-red-950 text-red-300"
                     : "border-amber-900 bg-amber-950 text-amber-300"
                 }`}

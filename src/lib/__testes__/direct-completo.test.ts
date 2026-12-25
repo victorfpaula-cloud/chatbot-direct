@@ -24,7 +24,11 @@ vi.mock("@/lib/metaMessaging", async () => {
 });
 vi.mock("@/lib/notificacoesAdmin", () => ({ notificarNovaReserva: vi.fn(), notificarLotacaoAtingida: vi.fn(), notificarLotacaoParcial: vi.fn() }));
 const pushDaEspera = vi.fn();
-vi.mock("@/lib/webPush", () => ({ notificarVagaNaListaDeEspera: (...a: any[]) => pushDaEspera(...a) }));
+const pushDeCancelada = vi.fn();
+vi.mock("@/lib/webPush", () => ({
+  notificarVagaNaListaDeEspera: (...a: any[]) => pushDaEspera(...a),
+  notificarReservaCancelada: async (...a: any[]) => pushDeCancelada(...a),
+}));
 vi.mock("@/lib/email", () => ({ enviarEmailDeReclamacao: vi.fn() }));
 vi.mock("@/lib/googleSheets", () => ({ adicionarLinhaNaPlanilha: vi.fn(async () => true) }));
 
@@ -32,7 +36,9 @@ import { NextRequest } from "next/server";
 import { POST as rotaDeIncluir } from "@/app/api/reservas/nova/route";
 import { notificarNovaReserva } from "@/lib/notificacoesAdmin";
 import { oQueFaltaNaReserva } from "@/lib/novaReserva";
+import { adicionarLinhaNaPlanilha } from "@/lib/googleSheets";
 import { cabeNoLimite } from "@/lib/reservas";
+import { pedeCancelamento, respondeCancelamento } from "@/lib/entenderReserva";
 import { processarEventoDeMensagem, reprocessarEventosPendentes } from "@/lib/processarDirect";
 import { avisarListaDeEspera, lembrarReservasParadas } from "@/lib/tarefasDeReserva";
 import { identificarAnexo, interpretarLeitura, urlDeMidiaConfiavel } from "@/lib/midia";
@@ -52,7 +58,7 @@ function criarBanco() {
   const consulta = (tabela: string) => {
     const filtros: ((l: any) => boolean)[] = [];
     let acao: "select" | "insert" | "update" | "delete" = "select";
-    let valor: any, uma = false, max = Infinity;
+    let valor: any, uma = false, max = Infinity, porCima = false;
     const compara = (f: (a: any, b: any) => boolean) => (c: string, v: any) => { filtros.push((l) => l[c] != null && f(l[c], v)); return q; };
     const executar = () => {
       const linhas = (banco[tabela] ??= []);
@@ -60,8 +66,10 @@ function criarBanco() {
       if (acao === "insert") {
         r = [valor].flat().map((v) => ({ id: `id${++seq}`, ...PADROES[tabela]?.(), ...structuredClone(v) }));
         if (tabela === "chatbot_processed_messages" && linhas.some((l) => l.message_id === r[0].message_id)) return { data: null, error: { code: "23505" } };
-        if (tabela === "chatbot_conversations" && linhas.some((l) => l.instagram_scoped_id === r[0].instagram_scoped_id)) return { data: null, error: { code: "23505" } };
-        linhas.push(...r);
+        const igual = tabela === "chatbot_conversations" && linhas.find((l) => l.instagram_scoped_id === r[0].instagram_scoped_id);
+        if (igual && !porCima) return { data: null, error: { code: "23505" } };
+        if (igual) r = [Object.assign(igual, structuredClone(valor))];
+        else linhas.push(...r);
       } else {
         r = linhas.filter((l) => filtros.every((f) => f(l))).slice(0, max);
         if (acao === "update") r.forEach((l) => Object.assign(l, structuredClone(valor)));
@@ -74,7 +82,7 @@ function criarBanco() {
       select: () => q, order: () => q,
       insert: (v: any) => ((acao = "insert"), (valor = v), q),
       update: (v: any) => ((acao = "update"), (valor = v), q),
-      upsert: (v: any) => ((acao = "insert"), (valor = v), q),
+      upsert: (v: any) => ((acao = "insert"), (valor = v), (porCima = true), q),
       delete: () => ((acao = "delete"), q),
       eq: compara((a, b) => a === b), neq: compara((a, b) => a !== b),
       gt: compara((a, b) => a > b), gte: compara((a, b) => a >= b), lt: compara((a, b) => a < b), lte: compara((a, b) => a <= b),
@@ -140,6 +148,7 @@ beforeEach(() => {
   vi.setSystemTime(new Date("2026-12-23T15:00:00Z")); // 12h em São Paulo
   enviadas.length = 0;
   pushDaEspera.mockClear();
+  pushDeCancelada.mockClear();
   process.env.GEMINI_API_KEY = "x";
   banco = {
     chatbot_accounts: [{ id: "c1", access_token: "t", instagram_user_id: "ig", active: true, shoppinghub: false, page_name: "Casa" }],
@@ -432,23 +441,27 @@ describe("reserva: entende tudo de uma vez e não erra a data", () => {
     naEtapa("pessoas", { data_reserva: "2026-12-27" });
     reservada();
     expect(await dizer("quero cancelar a reserva")).toBe(
-      "Sem problema, fica pra próxima! Se quiser reservar depois, é só chamar de novo.\n\nSua reserva de sábado, 26/12, jantar, 4 pessoas continua valendo. Pra cancelar, fale com a equipe."
+      "Sem problema, fica pra próxima! Se quiser reservar depois, é só chamar de novo.\n\nSua reserva de sábado, 26/12, jantar, 4 pessoas continua valendo. Pra cancelar essa também, escreva \"cancelar reserva\"."
     );
     expect(banco.chatbot_conversations).toHaveLength(0);
     expect(banco.chatbot_reservations).toHaveLength(1);
   });
-  it("fora do fluxo, cancelar ou falar da reserva feita não abre outra: o Gemini responde sabendo dela", async () => {
+  it("fora do fluxo, falar da reserva feita não abre outra: o Gemini responde sabendo dela", async () => {
     let regras = "";
     gemini = (c) => ((regras = c.system_instruction.parts[0].text), "ok");
     reservada();
-    for (const frase of ["preciso cancelar minha reserva", "já fiz a reserva, tá certo?", "vamos sem reserva mesmo"]) {
+    for (const frase of ["minha reserva foi cancelada?", "já fiz a reserva, tá certo?", "vamos sem reserva mesmo"]) {
       expect(await dizer(frase)).toBe("ok");
     }
-    expect(regras).toMatch(/TEM uma reserva confirmada aqui: sábado, 26\/12, jantar, 4 pessoas\..*NUNCA diga que cancelou.*alterar reserva/s);
+    expect(regras).toMatch(/TEM uma reserva confirmada aqui: sábado, 26\/12, jantar, 4 pessoas\..*NUNCA diga que cancelou.*escrever "cancelar reserva".*alterar reserva/s);
     expect(banco.chatbot_conversations).toHaveLength(0);
     banco.chatbot_reservations = [];
-    await dizer("vocês têm estacionamento?");
-    expect(regras).toMatch(/Não encontramos reserva confirmada/);
+    // Sem reserva pelo Direct, quem resolve é a casa: o Gemini passa o telefone.
+    for (const frase of ["vocês têm estacionamento?", "quero cancelar a reserva"]) {
+      expect(await dizer(frase)).toBe("ok");
+      expect(regras).toMatch(/Não encontramos reserva confirmada.*Se ele quiser cancelar.*passe o telefone/s);
+      expect(regras).not.toMatch(/escrever "cancelar reserva"/);
+    }
   });
   it("mudar a reserva: data e horário nunca viram número de pessoas", async () => {
     reservada();
@@ -465,7 +478,9 @@ describe("reserva: entende tudo de uma vez e não erra a data", () => {
     envelhecer("chatbot_conversations", "atualizado_em", 120);
     expect(await tocar("RESERVA_CONFIRMAR_SIM", "Sim, confirmar")).toMatch(/Reserva confirmada/);
     expect(await tocar("RESERVA_CONFIRMAR_SIM", "Sim, confirmar")).toBe("Sua reserva está confirmada: sábado, 26/12, jantar, 4 pessoas.");
-    expect(await tocar("RESERVA_CONFIRMAR_NAO", "Não, cancelar")).toMatch(/está confirmada.*Pra cancelar, fale com a equipe/);
+    expect(await tocar("RESERVA_CONFIRMAR_NAO", "Não, cancelar")).toBe(
+      "Sua reserva está confirmada: sábado, 26/12, jantar, 4 pessoas. Quer cancelar? [Sim, cancelar|Não, manter]"
+    );
     expect(banco.chatbot_reservations).toHaveLength(1);
   });
   it("botão de um pedido que já passou começa de novo, sem confirmar no dia errado", async () => {
@@ -488,6 +503,196 @@ describe("reserva: entende tudo de uma vez e não erra a data", () => {
     expect(await dizer("reserva pra hoje")).toBe("Voltamos em janeiro.");
     expect(await tocar("RESERVA_DATA_HOJE", "Hoje")).toBe("Voltamos em janeiro.");
     expect(banco.chatbot_conversations).toHaveLength(0);
+  });
+});
+
+describe("o cliente cancela a reserva pelo Direct", () => {
+  const dizer = async (text: string) => (await mandar(evento({ text })), enviadas.splice(0).join(" ~ "));
+  const tocar = async (payload: string, titulo = "x") => (await mandar(toque(payload, titulo)), enviadas.splice(0).join(" ~ "));
+  const reservada = (extra: any = {}) =>
+    banco.chatbot_reservations.push({
+      id: "r1", account_id: "c1", instagram_scoped_id: "cli", cliente_nome: "Ana Souza", cliente_instagram_username: "ana", whatsapp: "15 99999-8888",
+      data_reserva: "2026-12-26", periodo: "jantar", quantidade_pessoas: 4, sheet_sincronizado: false, confirmado_em: new Date().toISOString(), ...extra,
+    });
+  const PERGUNTA = "Achei sua reserva: sábado, 26/12, jantar, 4 pessoas. Quer cancelar? [Sim, cancelar|Não, manter]";
+  const CANCELEI = "Prontinho, cancelei sua reserva de sábado, 26/12, jantar, 4 pessoas. Obrigado por avisar! Se quiser marcar outro dia, é só chamar.";
+  const CONTINUA = "Combinado! Sua reserva continua valendo: sábado, 26/12, jantar, 4 pessoas.";
+  const JA_SAIU = "Essa reserva já não está mais em aberto por aqui. Se quiser fazer outra, é só chamar.";
+  const reservas = () => banco.chatbot_reservations.map((r) => r.id);
+
+  it("pergunta antes, cancela no botão, avisa a equipe e deixa no log", async () => {
+    reservada();
+    const somas: any[] = [];
+    const rpc = clienteFalso.rpc;
+    clienteFalso.rpc = (nome: string, p: any) => (nome === "incrementar_reserva_totais_acumulados" && somas.push([p.p_delta_reservas, p.p_delta_pessoas]), rpc(nome, p));
+    expect(await dizer("Oi gostaria de cancelar a reserva por favor")).toBe(PERGUNTA);
+    expect(reservas()).toEqual(["r1"]);
+    expect(await tocar("RESERVA_CANCELAR_SIM_r1", "Sim, cancelar")).toBe(CANCELEI);
+    expect(reservas()).toEqual([]);
+    expect(banco.chatbot_conversations).toEqual([]);
+    expect(banco.chatbot_reservas_log).toMatchObject([
+      { account_id: "c1", reserva_id: "r1", cliente_nome: "Ana Souza", autor: "Cliente, pelo Direct", acao: "cancelado", detalhe: "Reserva cancelada: sábado, 26/12, jantar, 4 pessoas" },
+    ]);
+    expect(pushDeCancelada.mock.calls.map((c) => c.slice(1))).toEqual([["c1", "Ana Souza", "sábado, 26/12, jantar, 4 pessoas"]]);
+    expect(somas).toEqual([[-1, -4]]);
+    expect(ultimo()).toMatchObject({ tipo_resposta: "reserva", status: "respondido" });
+    // Toque repetido, ou arrependimento tarde demais: nada em dobro e nenhuma promessa falsa.
+    expect(await tocar("RESERVA_CANCELAR_SIM_r1", "Sim, cancelar")).toBe(JA_SAIU);
+    expect(await tocar("RESERVA_CANCELAR_NAO_r1", "Não, manter")).toBe(JA_SAIU);
+    expect(pushDeCancelada).toHaveBeenCalledTimes(1);
+    expect(somas).toHaveLength(1);
+    expect(banco.chatbot_reservas_log).toHaveLength(1);
+  });
+  it("por escrito também: sim cancela, não mantém", async () => {
+    reservada();
+    expect(await dizer("Cancelar")).toBe(PERGUNTA);
+    expect(await dizer("não, obrigada")).toBe(CONTINUA);
+    expect(await dizer("vou ter que desmarcar")).toBe(PERGUNTA);
+    expect(await tocar("RESERVA_CANCELAR_NAO_r1", "Não, manter")).toBe(CONTINUA);
+    expect(reservas()).toEqual(["r1"]);
+    await dizer("cancelar");
+    expect(await dizer("Sim, infelizmente não vamos conseguir ir")).toBe(CANCELEI);
+    expect(reservas()).toEqual([]);
+  });
+  it("mudou de assunto: um sim dado depois a outra pergunta não cancela, só o botão", async () => {
+    reservada();
+    await dizer("cancelar");
+    expect(await dizer("vocês têm estacionamento?")).toBe("resposta do gemini");
+    expect(await dizer("sim")).toBe("resposta do gemini");
+    expect(reservas()).toEqual(["r1"]);
+    await dizer("cancelar");
+    envelhecer("chatbot_conversations", "atualizado_em", 70);
+    expect(await dizer("sim")).toBe("resposta do gemini");
+    expect(reservas()).toEqual(["r1"]);
+    expect(await tocar("RESERVA_CANCELAR_SIM_r1", "Sim, cancelar")).toBe(CANCELEI);
+  });
+  it("botão antigo de confirmar, tocado com a pergunta aberta, não é lido como sim", async () => {
+    reservada();
+    await dizer("cancelar");
+    expect(await tocar("RESERVA_CONFIRMAR_SIM", "Sim, confirmar")).toBe("Sua reserva está confirmada: sábado, 26/12, jantar, 4 pessoas.");
+    await dizer("cancelar");
+    expect(await tocar("BOTAO_DE_OUTRO_SISTEMA", "Sim")).toBe("resposta do gemini");
+    expect(reservas()).toEqual(["r1"]);
+  });
+  it("não é pedido de cancelamento: segue o atendimento normal", async () => {
+    reservada();
+    for (const frase of ["não quero cancelar, é só uma dúvida", "cancelaram minha reserva?", "quero cancelar meu pedido do ifood", "o show foi cancelado?"]) {
+      expect(await dizer(frase)).toBe("resposta do gemini");
+    }
+    banco.chatbot_reservations = [];
+    expect(await dizer("cancelar")).toBe("resposta do gemini");
+    expect(banco.chatbot_conversations).toEqual([]);
+  });
+  it("duas reservas: pergunta qual, e diz que a outra continua", async () => {
+    reservada();
+    reservada({ id: "r2", data_reserva: "2026-12-28", periodo: "almoco", quantidade_pessoas: 2 });
+    const QUAL = "Qual reserva você quer cancelar?\n\n1. sábado, 26/12, jantar, 4 pessoas\n2. segunda-feira, 28/12, almoço, 2 pessoas [1. sábado, 26/12|2. segunda, 28/12]";
+    const ESTA = "A reserva é esta: segunda-feira, 28/12, almoço, 2 pessoas. Quer cancelar? [Sim, cancelar|Não, manter]";
+    expect(await dizer("quero cancelar minha reserva")).toBe(QUAL);
+    expect(await tocar("RESERVA_CANCELAR_QUAL_r2", "2. segunda, 28/12")).toBe(ESTA);
+    expect(await dizer("não")).toBe("Combinado! Sua reserva continua valendo: segunda-feira, 28/12, almoço, 2 pessoas.");
+    await dizer("quero cancelar minha reserva");
+    expect(await dizer("a 2")).toBe(ESTA);
+    expect(await dizer("sim")).toBe(
+      "Prontinho, cancelei sua reserva de segunda-feira, 28/12, almoço, 2 pessoas. Obrigado por avisar! A de sábado, 26/12, jantar, 4 pessoas continua valendo."
+    );
+    expect(reservas()).toEqual(["r1"]);
+  });
+  it("mudando o número de pessoas: cancelar pergunta, sair deixa como está", async () => {
+    reservada();
+    await dizer("quero mudar minha reserva");
+    expect(await dizer("na verdade quero cancelar")).toBe(PERGUNTA);
+    expect(await dizer("não")).toBe(CONTINUA);
+    await dizer("quero mudar minha reserva");
+    expect(await dizer("sair")).toBe('Sem problema, não mudei nada: sua reserva continua valendo. Se era pra cancelar, escreva "cancelar reserva".');
+    expect(reservas()).toEqual(["r1"]);
+  });
+  it("no meio de uma reserva nova, o botão de cancelar a antiga não apaga a nova", async () => {
+    reservada();
+    await dizer("quero reservar mesa pra 2 pessoas dia 30");
+    expect(banco.chatbot_conversations[0]).toMatchObject({ fluxo_atual: "reserva", etapa_atual: "periodo" });
+    expect(await tocar("RESERVA_CANCELAR_QUAL_r1", "1. sábado, 26/12")).toMatch(/^A reserva é esta: sábado, 26\/12/);
+    expect(await tocar("RESERVA_CANCELAR_SIM_r1", "Sim, cancelar")).toBe(CANCELEI);
+    expect(banco.chatbot_conversations[0]).toMatchObject({ fluxo_atual: "reserva", etapa_atual: "periodo", dados_coletados: { quantidade_pessoas: 2 } });
+  });
+  it("com a equipe na conversa, só o botão e o pedido claro valem", async () => {
+    reservada();
+    const equipeResponde = () => banco.chatbot_direct_pausas.push({ account_id: "c1", cliente_instagram_scoped_id: "cli", pausado_em: new Date().toISOString() });
+    await dizer("cancelar");
+    equipeResponde();
+    expect(await dizer("pode sim")).toBe("");
+    expect(await dizer("cancelar")).toBe("");
+    expect(reservas()).toEqual(["r1"]);
+    expect(await dizer("quero cancelar a reserva")).toBe(PERGUNTA);
+    banco.chatbot_conversations = [];
+    equipeResponde();
+    expect(await tocar("RESERVA_CANCELAR_SIM_r1", "Sim, cancelar")).toBe(CANCELEI);
+  });
+  it("só a própria reserva, e só de hoje em diante", async () => {
+    reservada({ id: "outra", instagram_scoped_id: "outra pessoa" });
+    reservada({ id: "ontem", data_reserva: "2026-12-22" });
+    reservada({ id: "vizinha", account_id: "c2" });
+    for (const id of ["outra", "ontem", "vizinha"]) {
+      expect(await tocar(`RESERVA_CANCELAR_SIM_${id}`, "Sim, cancelar")).toBe(JA_SAIU);
+    }
+    expect(reservas()).toEqual(["outra", "ontem", "vizinha"]);
+    expect(pushDeCancelada).not.toHaveBeenCalled();
+  });
+  it("reservas pausadas não impedem de cancelar, e a vaga vai pra lista de espera", async () => {
+    Object.assign(banco.chatbot_account_settings[0], { reserva_pausa_ativa: true });
+    reservada({ quantidade_pessoas: 10 });
+    await dizer("cancelar");
+    expect(await dizer("sim")).toMatch(/^Prontinho, cancelei/);
+    Object.assign(banco.chatbot_account_settings[0], { reserva_pausa_ativa: false });
+    banco.chatbot_lista_espera.push({ id: "e1", account_id: "c1", instagram_scoped_id: "bia", cliente_nome: "Bia", data_reserva: "2026-12-26", periodo: "jantar", quantidade_pessoas: 6, whatsapp: "1", status: "aguardando", criado_em: new Date().toISOString() });
+    banco.chatbot_atendimentos.push({ account_id: "c1", instagram_scoped_id: "bia", mensagem_recebida_em: new Date().toISOString() });
+    await correndo(avisarListaDeEspera(clienteFalso));
+    expect(enviadas[0]).toMatch(/abriu uma vaga/);
+  });
+  it("planilha: uma linha CANCELADA com as pessoas em negativo, só se a reserva estava lá", async () => {
+    banco.chatbot_account_settings[0].google_sheet_id = "planilha";
+    vi.mocked(adicionarLinhaNaPlanilha).mockClear();
+    reservada();
+    await tocar("RESERVA_CANCELAR_SIM_r1", "Sim, cancelar");
+    expect(adicionarLinhaNaPlanilha).not.toHaveBeenCalled();
+    reservada({ sheet_sincronizado: true });
+    vi.mocked(adicionarLinhaNaPlanilha).mockRejectedValueOnce(new Error("Google fora"));
+    expect(await tocar("RESERVA_CANCELAR_SIM_r1", "Sim, cancelar")).toBe(CANCELEI);
+    expect(vi.mocked(adicionarLinhaNaPlanilha).mock.calls[0][1].slice(0, 6)).toEqual(["CANCELADA: Ana Souza", "ana", "-4", "15 99999-8888", "26/12/2026", "Jantar"]);
+    expect(ultimo()).toMatchObject({ status: "respondido" });
+  });
+  it("banco fora do ar: não diz que cancelou, e a mensagem volta pra fila", async () => {
+    reservada();
+    await dizer("cancelar");
+    const from = clienteFalso.from;
+    clienteFalso.from = (tabela: string) => {
+      const q = from(tabela);
+      if (tabela === "chatbot_reservations") q.delete = () => (q.then = (ok: any) => Promise.resolve({ data: null, error: { message: "fora do ar" } }).then(ok), q);
+      return q;
+    };
+    expect(await dizer("sim")).toBe("");
+    expect(banco.chatbot_eventos_direct).toHaveLength(1);
+    clienteFalso.from = from;
+    envelhecer("chatbot_eventos_direct", "atualizado_em", 10);
+    await correndo(reprocessarEventosPendentes(clienteFalso));
+    expect(enviadas).toEqual([CANCELEI]);
+    expect(reservas()).toEqual([]);
+    expect(banco.chatbot_conversations).toEqual([]);
+  });
+  it("sem o Gemini ligado, explica quem cancela em vez de abrir uma reserva nova", async () => {
+    banco.chatbot_account_settings[0].chatbot_direct_habilitado = false;
+    expect(await dizer("quero cancelar minha reserva")).toMatch(/^Não achei nenhuma reserva sua feita aqui pelo Direct/);
+    expect(banco.chatbot_conversations).toEqual([]);
+  });
+  it("entende quem pede pra cancelar sem confundir outra frase", () => {
+    const pede = (tipo: any, ...frases: string[]) => frases.forEach((f) => expect([f, pedeCancelamento(f)]).toEqual([f, tipo]));
+    pede("solto", "cancelar", "vou ter que desmarcar", "Não vou conseguir ir, pode cancelar", "não quero mais, pode cancelar");
+    pede("reserva", "Cancelar reserva", "Por gentileza, poderia cancelar a reserva? Meu acompanhante já reservou", "gostaria do cancelamento da minha mesa", "canselar a reserva", "quero excluir minha reserva", "desisti da reserva");
+    pede(null, "cancelaram minha reserva?", "já cancelei a reserva", "não quero cancelar, só mudar pra 5", "não cancela minha reserva", "cancela não", "quero cancelar uma encomenda", "cancelar 2 pessoas da reserva", "tira 1 pessoa da minha reserva", "quero uma reserva", "");
+    const responde = (r: any, ...frases: string[]) => frases.forEach((f) => expect([f, respondeCancelamento(f)]).toEqual([f, r]));
+    responde(true, "sim", "ss", "Siiim!", "sim por favor", "pode sim", "Pode cancelar", "quero", "cancela", "infelizmente sim", "isso mesmo", "👍🏻", "sim, não quero mais");
+    responde(false, "não", "n", "Não, manter", "não quero cancelar", "não precisa", "melhor não", "deixa pra lá", "cancela não, por favor", "sim, quero manter");
+    responde(null, "cancela 2 pessoas", "pode cancelar duas pessoas", "sim, só 2 vão", "Sim, 4 pessoas", "sim, duas pessoas não vão", "ok", "obrigado", "sim?", "pode cancelar até que horas?", "se eu cancelar perco o sinal?", "sim, mas queria mudar pra domingo", "quero mudar o dia", "não vou mais", "não, cancela", "pode mudar pra domingo", "oi");
   });
 });
 

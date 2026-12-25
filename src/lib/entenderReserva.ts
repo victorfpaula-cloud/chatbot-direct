@@ -314,7 +314,48 @@ export function entenderResposta(etapa: string, texto: string | undefined, hojeI
 /** Tem a palavra "reserva", mas é pra cancelar, falar de uma que já existe ou ir sem: não abre uma nova. */
 export function naoPedeReservaNova(texto: string): boolean {
   const frase = normalizarFrase(texto);
-  return DISPENSA_RESERVA.test(frase) || RESERVA_JA_FEITA.test(frase);
+  return DISPENSA_RESERVA.test(frase) || RESERVA_JA_FEITA.test(frase) || EXCLUI_A_RESERVA.test(frase);
+}
+
+const CANCELAR = "(?:can[cs]el(?:ar?|e|o|amento|ando)|desmar(?:car?|que|co|cando))";
+/** "Não quero cancelar", "não cancela" e "cancela não": é pra manter. */
+const NAO_CANCELAR =
+  /\bnao (?:(?:quero|queria|vou|vamos|pode|podem|precisa|precisam|era pra|e pra) )?(?:mais )?(?:can[cs]el|desmar[cq])|\b(?:can[cs]el|desmar[cq])\w* nao(?=\W*(?:$|por favor|viu|obrigad))/;
+
+/** "Cancela 2 pessoas": diminuir a mesa, não desmarcar. */
+const CANCELA_SO_ALGUNS = /\b(?:can[cs]el|desmar[cq])\w* (?:\d+|uma?|dois|duas|tres|quatro|cinco|alguns|algumas) (?:pessoa|lugar|cadeira|convidad)/;
+const EXCLUI_A_RESERVA =
+  /\b(?:exclu(?:ir|a|i)|apag(?:ar?|ue)|remov(?:er|a|e)|retir(?:ar?|e)|tir(?:ar?|e)|desist(?:ir|o|i) d[ae]) (?:(?:a|essa|esta|minha|nossa) )*reservas?\b/;
+
+/**
+ * Pedido pra desmarcar: "reserva" quando a frase diz o quê, "solto" quando é só "cancelar". Pergunta
+ * sobre algo que já aconteceu ("foi cancelada?") e cancelamento de encomenda não contam.
+ */
+export function pedeCancelamento(texto: string | undefined): "reserva" | "solto" | null {
+  const frase = normalizarFrase(texto ?? "");
+  if (EXCLUI_A_RESERVA.test(frase)) return "reserva";
+  if (!new RegExp(`\\b${CANCELAR}\\b`).test(frase) || NAO_CANCELAR.test(frase) || CANCELA_SO_ALGUNS.test(frase)) return null;
+  if (/\b(?:reserv|mesas?\b)/.test(frase)) return "reserva";
+  return /\b(?:pedido|encomenda|compra|entrega|delivery|ifood)/.test(frase) ? null : "solto";
+}
+
+/** Resposta a "Quer cancelar?". Na dúvida é null: ninguém perde a mesa por uma frase mal lida. */
+export function respondeCancelamento(texto: string | undefined): boolean | null {
+  const frase = normalizarFrase(texto ?? "").replace(/^(?:(?:oi|ola|ah|entao|infelizmente|bom dia|boa tarde|boa noite)\W+)+/, "");
+  // Pergunta, ou número no meio ("sim, só 2 vão"): melhor perguntar de novo.
+  if (/[?\d]/.test(frase) || CANCELA_SO_ALGUNS.test(frase)) return null;
+  if (
+    NAO_CANCELAR.test(frase) ||
+    /\b(?:manter|mantem|mantenha)\b/.test(frase) ||
+    /^(?:(?:nao|n)\W*)+(?:(?:quero|precisa|por enquanto|obrigad[oa]|por favor)\W*)*$|^(?:na verdade|acho que|melhor) nao\W*$|^(?:deixa|esquece)\b(?!.*cancel)/.test(frase)
+  ) {
+    return false;
+  }
+  const pede = `^(?:(?:sim|isso|eu|quero|queria|gostaria de|preciso|pode|poderia|vou|por favor|por gentileza)\\W+)*${CANCELAR}\\b`;
+  if (new RegExp(pede).test(frase)) return true;
+  // "Sim, mas queria mudar pra domingo" não é um sim.
+  if (/^s+(?:i+m*)?\b|^(?:👍|👌|✅)/.test(frase)) return /\b(?:mas\b|mud|troc|alter|remarc|transfer|pessoa|lugar)/.test(frase) ? null : true;
+  return /^(?:isso|claro|quero|pode|confirmo|com certeza|por favor)(?:\W+(?:sim|ser|mesmo|por favor|obrigad[oa]))*\W*$/.test(frase) || null;
 }
 
 /** No meio da reserva: "quero fazer uma reserva" recomeça, "quero reservar a mesa da janela" não. */

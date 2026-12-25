@@ -125,7 +125,9 @@ export async function decidirEResponder(
     // o fluxo tratou a mensagem, a pausa é descartada (a pessoa voltou a falar com o bot). Qualquer
     // outra mensagem de quem está pausado continua sem resposta.
     if (pausaAtiva) {
-      const tratadoPelaReservaComPausa = await processarMensagemDeReserva(admin, conta, idDoCliente, mensagem);
+      const tratadoPelaReservaComPausa = await processarMensagemDeReserva(admin, conta, idDoCliente, mensagem, {
+        equipeNaConversa: true,
+      });
       if (tratadoPelaReservaComPausa) {
         await admin
           .from("chatbot_direct_pausas")
@@ -251,9 +253,13 @@ function montarInstrucaoSobreReservaFeita(reserva: any, palavraDeReserva: string
   const situacao = reserva
     ? `Este cliente TEM uma reserva confirmada aqui: ${resumoCurto(reserva)}. Só fale dela se ele tocar no assunto.`
     : "Não encontramos reserva confirmada deste cliente por aqui. Se ele disser que já tem, pode ter sido feita de outro jeito ou por outra pessoa: não diga que ela não existe, peça para confirmar com a equipe.";
+  const comACasa = "passe o telefone ou WhatsApp da casa que estiver nas informações do negócio e peça para falar com a equipe. ";
   return (
     `${situacao} Você NÃO consegue cancelar, mudar o dia ou o horário, nem avisar a equipe: NUNCA diga que cancelou, mudou, anotou ou avisou alguém. ` +
-    "Se ele quiser cancelar, mudar o dia ou avisar de atraso, passe o telefone ou WhatsApp da casa que estiver nas informações do negócio e peça para falar com a equipe. " +
+    (reserva
+      ? `Se ele quiser cancelar, ou disser que não vai mais, peça para escrever "cancelar reserva" aqui mesmo e confirmar no botão "Sim, cancelar": o cancelamento é na hora. ` +
+        `Para mudar o dia, ele faz outra escrevendo "${palavraDeReserva}" e depois escreve "cancelar reserva" para soltar a antiga. Para mudar o horário ou avisar de atraso, ${comACasa}`
+      : `Se ele quiser cancelar, mudar o dia ou avisar de atraso, ${comACasa}`) +
     `Para mudar só o número de pessoas, ele pode escrever "alterar ${palavraDeReserva}" aqui mesmo. Isso NÃO é assunto fora do seu conhecimento.`
   );
 }

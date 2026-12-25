@@ -11,12 +11,15 @@ import {
   entenderResposta,
   ETAPAS_DA_DATA,
   naoPedeReservaNova,
+  pedeCancelamento,
+  respondeCancelamento,
   soPedeReserva,
   type PedidoEntendido,
 } from "@/lib/entenderReserva";
 import { adicionarLinhaNaPlanilha } from "@/lib/googleSheets";
 import { encerrarEspera, entrarNaListaDeEspera, interpretarRespostaDaEspera } from "@/lib/listaDeEspera";
 import { notificarNovaReserva, notificarLotacaoAtingida, notificarLotacaoParcial } from "@/lib/notificacoesAdmin";
+import { notificarReservaCancelada } from "@/lib/webPush";
 
 // Etapa 6 — fluxo de reserva com estado: a conta responde normal (palavra-chave, Gemini) até
 // alguém escrever a palavra-chave configurada em `palavra_chave_reserva`. Daí em diante, cada
@@ -45,6 +48,11 @@ const RESERVA_CONFIRMAR_SIM = "RESERVA_CONFIRMAR_SIM";
 const RESERVA_CONFIRMAR_NAO = "RESERVA_CONFIRMAR_NAO";
 const RESERVA_ESPERA_SIM = "RESERVA_ESPERA_SIM";
 const RESERVA_ESPERA_NAO = "RESERVA_ESPERA_NAO";
+/** Estes levam o id da reserva no fim: o botão vale tocado a qualquer hora e nunca cancela outra. */
+const RESERVA_CANCELAR = "RESERVA_CANCELAR_";
+const CANCELAR_SIM = `${RESERVA_CANCELAR}SIM_`;
+const CANCELAR_NAO = `${RESERVA_CANCELAR}NAO_`;
+const CANCELAR_QUAL = `${RESERVA_CANCELAR}QUAL_`;
 
 function ehBotaoDaReserva(payload: string | undefined): payload is string {
   return Boolean(payload?.startsWith("RESERVA_"));
@@ -144,9 +152,8 @@ const TIMEOUT_CONVERSA_ABANDONADA_MS = 60 * 60 * 1000;
 
 // Vai junto do pedido repetido: dá pra sair da reserva a qualquer momento (ver `ehPedidoDeCancelamento`).
 const SUGESTAO_DE_CANCELAR = ' Se mudou de ideia, digite "cancelar".';
-const CANCELAR_COM_A_EQUIPE = "Pra cancelar, fale com a equipe.";
-const SO_MUDA_PESSOAS =
-  'Por aqui eu só consigo mudar o número de pessoas: pra outro dia ou horário, é só fazer uma reserva nova. Pra deixar como está, digite "sair".';
+const COMO_CANCELAR = 'escreva "cancelar reserva"';
+const SO_MUDA_PESSOAS = `Por aqui eu só consigo mudar o número de pessoas. Pra outro dia ou horário, faça uma reserva nova e depois ${COMO_CANCELAR} pra soltar essa. Pra deixar como está, digite "sair".`;
 
 // Palavras que, junto com a palavra-chave de reserva (ex: "reserva"), indicam que a pessoa já TEM
 // uma reserva e quer mexer nela — não fazer uma nova. Usado só como ponto de partida (a conta pode
@@ -183,12 +190,16 @@ function variacoes(texto: string | null | undefined): string[] {
  * Ponto de entrada, chamado pelo webhook ANTES da checagem de palavra-chave comum. Devolve
  * `true` quando tratou a mensagem (o webhook para por ali), `false` quando não tem nada a ver
  * com reserva (o webhook segue pro caminho normal de palavra-chave/Gemini).
+ *
+ * `equipeNaConversa`: alguém da casa respondeu há pouco. Um "sim" ou um "cancelar" solto é pra essa
+ * pessoa, não pro bot.
  */
 export async function processarMensagemDeReserva(
   admin: Admin,
   conta: Conta,
   idDoCliente: string,
-  mensagem: any
+  mensagem: any,
+  { equipeNaConversa = false }: { equipeNaConversa?: boolean } = {}
 ): Promise<boolean> {
   const textoDaMensagem: string | undefined =
     typeof mensagem?.text === "string" ? mensagem.text : undefined;
@@ -202,7 +213,7 @@ export async function processarMensagemDeReserva(
         .select("id, fluxo_atual, etapa_atual, dados_coletados, atualizado_em")
         .eq("account_id", conta.id)
         .eq("instagram_scoped_id", idDoCliente)
-        .in("fluxo_atual", ["reserva", "alterar_reserva"])
+        .in("fluxo_atual", ["reserva", "alterar_reserva", "cancelar_reserva"])
         .maybeSingle(),
     ]);
 
@@ -233,8 +244,42 @@ export async function processarMensagemDeReserva(
     }
   }
 
+  const cancelando = conversa?.fluxo_atual === "cancelar_reserva" ? conversa : null;
+  // Só o que foi digitado responde à pergunta: "Sim, confirmar", de um botão antigo, não é "sim, cancele".
+  const escolha = payloadDoBotao?.startsWith(RESERVA_CANCELAR)
+    ? payloadDoBotao
+    : cancelando && !payloadDoBotao && !equipeNaConversa && botaoEquivalente(cancelando, textoDaMensagem);
+  if (escolha) {
+    const perguntou = await responderCancelamento(admin, conta, idDoCliente, config, escolha, Boolean(conversa && !cancelando));
+    // Só no fim: se algo falhar no meio, o "sim" tentado de novo ainda sabe de qual reserva se fala.
+    if (cancelando && !perguntou) await encerrarConversa(admin, cancelando.id);
+    return true;
+  }
+  if (cancelando) {
+    // Mudou de assunto: daqui pra frente só o botão cancela, nunca um "sim" dado a outra pergunta.
+    if (textoDaMensagem) await encerrarConversa(admin, cancelando.id);
+    conversa = null;
+  }
+
   if (!conversa && config?.reserva_habilitada && ehBotaoDaReserva(payloadDoBotao)) {
     return responderBotaoSemConversa(admin, conta, idDoCliente, config, payloadDoBotao);
+  }
+
+  // No meio de uma reserva nova, "cancelar" é sobre ela (ver encerrarSemReservar).
+  if (config?.reserva_habilitada && !ehBotaoDaReserva(payloadDoBotao) && conversa?.fluxo_atual !== "reserva") {
+    const pedido = pedeCancelamento(textoDaMensagem);
+    if (pedido === "reserva" || (pedido && !equipeNaConversa)) {
+      const abertas = await reservasEmAberto(admin, conta.id, idDoCliente);
+      if (abertas.length > 0) {
+        await perguntarSeCancela(admin, conta, idDoCliente, abertas);
+        return true;
+      }
+      // Com o Gemini ligado é ele que responde, com o telefone da casa.
+      if (pedido === "reserva" && config.chatbot_direct_habilitado === false) {
+        await enviarMensagemDirect(conta.access_token, idDoCliente, NAO_ACHEI_RESERVA);
+        return true;
+      }
+    }
   }
 
   // Checada ANTES da palavra-chave de reserva normal: como "mudar minha reserva" também contém a
@@ -305,10 +350,11 @@ async function responderBotaoSemConversa(
   botao: string
 ): Promise<boolean> {
   if (botao === RESERVA_CONFIRMAR_SIM || botao === RESERVA_CONFIRMAR_NAO) {
-    const jaTem = await proximaReservaDoCliente(admin, conta.id, idDoCliente);
-    if (jaTem) {
-      const cancelar = botao === RESERVA_CONFIRMAR_NAO ? ` ${CANCELAR_COM_A_EQUIPE}` : "";
-      await enviarMensagemDirect(conta.access_token, idDoCliente, `Sua reserva está confirmada: ${resumoCurto(jaTem)}.${cancelar}`);
+    const abertas = await reservasEmAberto(admin, conta.id, idDoCliente);
+    if (abertas.length > 0) {
+      const confirmada = "Sua reserva está confirmada";
+      if (botao === RESERVA_CONFIRMAR_NAO) await perguntarSeCancela(admin, conta, idDoCliente, abertas, { abertura: confirmada });
+      else await enviarMensagemDirect(conta.access_token, idDoCliente, `${confirmada}: ${resumoCurto(abertas[0])}.`);
       return true;
     }
     if (botao === RESERVA_CONFIRMAR_NAO) return false;
@@ -405,7 +451,7 @@ async function continuarFluxoDeAlteracao(
     await enviarMensagemDirect(
       conta.access_token,
       idDoCliente,
-      "Sem problema, não mudei nada: sua reserva continua valendo."
+      `Sem problema, não mudei nada: sua reserva continua valendo. Se era pra cancelar, ${COMO_CANCELAR}.`
     );
     await encerrarConversa(admin, conversa.id);
     return;
@@ -482,6 +528,168 @@ export async function ajustarTotalAcumulado(
 
   if (error) {
     console.error("Falha ao ajustar total acumulado de reservas:", error);
+  }
+}
+
+// --- Cancelamento pelo próprio cliente ---
+//
+// Nada sai do banco sem a pessoa confirmar o que está escrito na pergunta. A cópia da reserva fica
+// guardada (gatilho em chatbot_reservations) e volta com a ferramenta restaurar_reserva.
+
+const NAO_ACHEI_RESERVA =
+  "Não achei nenhuma reserva sua feita aqui pelo Direct. Se ela foi feita pelo link, por telefone ou por outra pessoa, quem cancela é a equipe.";
+const RESERVA_JA_SAIU = "Essa reserva já não está mais em aberto por aqui. Se quiser fazer outra, é só chamar.";
+
+type ReservaEmAberto = { id: string; data_reserva: string; periodo: string | null; quantidade_pessoas: number };
+
+/** As reservas desta pessoa, de hoje em diante. Falha no banco vira erro: "não achei" seria mentira. */
+async function reservasEmAberto(admin: Admin, accountId: string, idDoCliente: string): Promise<ReservaEmAberto[]> {
+  const { data, error } = await admin
+    .from("chatbot_reservations")
+    .select("id, data_reserva, periodo, quantidade_pessoas")
+    .eq("account_id", accountId)
+    .eq("instagram_scoped_id", idDoCliente)
+    .gte("data_reserva", hojeEmSaoPauloISO())
+    .order("data_reserva", { ascending: true })
+    .limit(10);
+  if (error) throw error;
+  return data ?? [];
+}
+
+async function perguntarSeCancela(
+  admin: Admin,
+  conta: Conta,
+  idDoCliente: string,
+  abertas: ReservaEmAberto[],
+  { abertura = "Achei sua reserva", soBotao = false }: { abertura?: string; soBotao?: boolean } = {}
+) {
+  // Meta: até 3 botões, com até 20 letras cada um.
+  const opcoes = abertas.slice(0, 3);
+  if (!soBotao) {
+    const { error } = await admin.from("chatbot_conversations").upsert(
+      {
+        account_id: conta.id,
+        instagram_scoped_id: idDoCliente,
+        fluxo_atual: "cancelar_reserva",
+        etapa_atual: opcoes.length > 1 ? "escolher" : "confirmar",
+        dados_coletados: { reservas: opcoes.map((r) => r.id) },
+        atualizado_em: new Date().toISOString(),
+      },
+      { onConflict: "account_id,instagram_scoped_id" }
+    );
+    if (error) throw error;
+  }
+
+  if (opcoes.length > 1) {
+    await enviarMensagemComBotoes(
+      conta.access_token,
+      idDoCliente,
+      `Qual reserva você quer cancelar?\n\n${opcoes.map((r, i) => `${i + 1}. ${resumoCurto(r)}`).join("\n")}`,
+      opcoes.map((r, i) => ({ titulo: `${i + 1}. ${nomeDoDia(r.data_reserva).replace("-feira", "")}`, payload: CANCELAR_QUAL + r.id }))
+    );
+    return;
+  }
+  await enviarMensagemComBotoes(conta.access_token, idDoCliente, `${abertura}: ${resumoCurto(opcoes[0])}. Quer cancelar?`, [
+    { titulo: "Sim, cancelar", payload: CANCELAR_SIM + opcoes[0].id },
+    { titulo: "Não, manter", payload: CANCELAR_NAO + opcoes[0].id },
+  ]);
+}
+
+/** A resposta escrita ("sim", "não", "a 2") vira o botão que diz a mesma coisa. */
+function botaoEquivalente(conversa: { etapa_atual: string; dados_coletados: any }, texto: string | undefined): string | null {
+  const ids: string[] = conversa.dados_coletados?.reservas ?? [];
+  if (conversa.etapa_atual === "escolher") {
+    const escolhida = ids[Number(texto?.match(/^\D*(\d)\D*$/)?.[1]) - 1];
+    return escolhida ? CANCELAR_QUAL + escolhida : null;
+  }
+  const quer = respondeCancelamento(texto);
+  return quer === null || !ids[0] ? null : (quer ? CANCELAR_SIM : CANCELAR_NAO) + ids[0];
+}
+
+/** Devolve true quando a resposta foi outra pergunta, que já ficou gravada na conversa. */
+async function responderCancelamento(
+  admin: Admin,
+  conta: Conta,
+  idDoCliente: string,
+  config: any,
+  escolha: string,
+  emOutraConversa: boolean
+): Promise<boolean> {
+  const id = escolha.slice(escolha.lastIndexOf("_") + 1);
+  if (escolha.startsWith(CANCELAR_SIM)) {
+    await cancelarReserva(admin, conta, idDoCliente, config, id);
+    return false;
+  }
+  const reserva = (await reservasEmAberto(admin, conta.id, idDoCliente)).find((r) => r.id === id);
+  if (reserva && escolha.startsWith(CANCELAR_QUAL)) {
+    // Sem apagar a reserva nova que a pessoa esteja fazendo: aí a resposta é só pelo botão.
+    await perguntarSeCancela(admin, conta, idDoCliente, [reserva], { abertura: "A reserva é esta", soBotao: emOutraConversa });
+    return true;
+  }
+  await enviarMensagemDirect(
+    conta.access_token,
+    idDoCliente,
+    reserva ? `Combinado! Sua reserva continua valendo: ${resumoCurto(reserva)}.` : RESERVA_JA_SAIU
+  );
+  return false;
+}
+
+async function cancelarReserva(admin: Admin, conta: Conta, idDoCliente: string, config: any, reservaId: string) {
+  // Apaga e lê na mesma gravação: dois toques seguidos cancelam uma vez só.
+  const { data, error } = await admin
+    .from("chatbot_reservations")
+    .delete()
+    .eq("id", reservaId)
+    .eq("account_id", conta.id)
+    .eq("instagram_scoped_id", idDoCliente)
+    .gte("data_reserva", hojeEmSaoPauloISO())
+    .select("id, cliente_nome, cliente_instagram_username, data_reserva, periodo, quantidade_pessoas, whatsapp, sheet_sincronizado");
+  // Nada foi dito ainda: a mensagem volta pra fila e é tentada de novo.
+  if (error) throw error;
+
+  const reserva = data?.[0];
+  if (!reserva) {
+    await enviarMensagemDirect(conta.access_token, idDoCliente, RESERVA_JA_SAIU);
+    return;
+  }
+
+  // A equipe fica sabendo mesmo que a resposta pro cliente falhe.
+  const resumo = resumoCurto(reserva);
+  const [registro, outra] = await Promise.all([
+    admin.from("chatbot_reservas_log").insert({
+      account_id: conta.id,
+      reserva_id: reserva.id,
+      cliente_nome: reserva.cliente_nome,
+      autor: "Cliente, pelo Direct",
+      acao: "cancelado",
+      detalhe: `Reserva cancelada: ${resumo}`,
+    }),
+    proximaReservaDoCliente(admin, conta.id, idDoCliente),
+    ajustarTotalAcumulado(admin, conta.id, -1, -reserva.quantidade_pessoas),
+    notificarReservaCancelada(admin, conta.id, reserva.cliente_nome, resumo),
+  ]);
+  if (registro.error) console.error("Falha ao registrar o cancelamento no log:", registro.error);
+
+  await enviarMensagemDirect(
+    conta.access_token,
+    idDoCliente,
+    `Prontinho, cancelei sua reserva de ${resumo}. Obrigado por avisar! ` +
+      (outra ? `A de ${resumoCurto(outra)} continua valendo.` : "Se quiser marcar outro dia, é só chamar.")
+  );
+
+  if (!reserva.sheet_sincronizado) return;
+  try {
+    // A planilha só recebe linhas: uma com as pessoas em negativo mantém a soma do dia certa.
+    await sincronizarComPlanilha(admin, config, reserva.id, {
+      nome: `CANCELADA: ${reserva.cliente_nome ?? "cliente"}`,
+      username: reserva.cliente_instagram_username,
+      quantidade_pessoas: -reserva.quantidade_pessoas,
+      whatsapp: reserva.whatsapp,
+      data_reserva_br: formatarDataBR(paraDataSimplesDeISO(reserva.data_reserva)),
+      periodo: reserva.periodo,
+    });
+  } catch (erro) {
+    console.error("Falha ao marcar o cancelamento na planilha:", erro);
   }
 }
 
@@ -848,7 +1056,7 @@ async function encerrarSemReservar(r: Andamento) {
   await dizer(r, [
     config?.reserva_msg_recusada?.trim() || "Sem problema, fica pra próxima! Se quiser reservar depois, é só chamar de novo.",
     // Quem já tem uma reserva pode achar que foi ela que cancelou.
-    jaTem && `Sua reserva de ${resumoCurto(jaTem)} continua valendo. ${CANCELAR_COM_A_EQUIPE}`,
+    jaTem && `Sua reserva de ${resumoCurto(jaTem)} continua valendo. Pra cancelar essa também, ${COMO_CANCELAR}.`,
   ]);
   await encerrar(r);
   if (dados.da_lista_espera) await encerrarEspera(admin, conta.id, idDoCliente, dados.data_reserva, "desistiu");

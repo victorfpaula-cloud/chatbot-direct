@@ -407,6 +407,10 @@ export default async function ReservaConfigPage({
             mensagem tem a palavra-chave de reserva (acima) JUNTO com uma das palavras de alteração
             abaixo (ex: "quero mudar minha reserva pra 9 pessoas").
           </p>
+          <p className={CLASSE_AJUDA}>
+            Pra cancelar, o cliente escreve &quot;cancelar reserva&quot; e confirma num botão. O
+            lugar fica livre na hora, a equipe recebe o aviso no celular e fica anotado no log.
+          </p>
 
           <div className="mt-3">
             <label className={CLASSE_RÓTULO}>Palavras que indicam alteração</label>
@@ -554,7 +558,7 @@ export default async function ReservaConfigPage({
         </div>
         <div className="min-w-0">
         <div>
-          <label className={CLASSE_RÓTULO}>Mensagem quando o cliente cancela</label>
+          <label className={CLASSE_RÓTULO}>Mensagem quando o cliente desiste antes de confirmar</label>
           <p className={CLASSE_AJUDA}>
             Mandada quando o cliente toca em "Não, cancelar" na confirmação final.
           </p>

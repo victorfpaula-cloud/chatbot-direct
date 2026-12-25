@@ -101,6 +101,21 @@ export async function notificarNovaReserva(
   });
 }
 
+/** O próprio cliente cancelou pelo Direct: sem esse aviso a mesa ficaria guardada à toa. */
+export async function notificarReservaCancelada(
+  admin: Admin,
+  accountId: string,
+  nomeCliente: string | null,
+  resumo: string
+): Promise<void> {
+  await enviarPushParaConta(admin, accountId, {
+    titulo: "Reserva cancelada",
+    corpo: `${nomeCliente?.trim().split(/\s+/)[0] || "Cliente"}: ${resumo}`,
+    badge: await contarReservasDeHoje(admin, accountId),
+    url: "/reservas",
+  });
+}
+
 /**
  * Chamada quando uma reserva confirmada faz a soma de pessoas daquele dia+período CRUZAR 50% do
  * limite máximo configurado pela primeira vez — vai pra quem ativou notificação no painel, igual
