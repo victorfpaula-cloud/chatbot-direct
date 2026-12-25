@@ -1,7 +1,8 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
-import { CartaoDePeriodo, CLASSE_CARTAO_DO_DIA, type LimitesPorPeriodo, type Reserva } from "./reservasCompartilhado";
+import { CartaoDePeriodo, type LimitesPorPeriodo, type Reserva } from "./reservasCompartilhado";
+import { CLASSE_CARTAO_DO_DIA } from "./estiloDeReservas";
 
 type Estado = "fechado" | "carregando" | "carregado" | "erro";
 

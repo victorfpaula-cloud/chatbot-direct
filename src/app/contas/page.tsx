@@ -415,14 +415,15 @@ export default async function ContasPage({
     // max-w-6xl e o padding lateral (px) também cresce por breakpoint, pra sobrar uma margem
     // visível em vez de esticar até quase encostar na tela.
     <main className="mx-auto max-w-4xl px-6 py-10 md:max-w-5xl md:px-10 lg:max-w-6xl lg:px-12">
-      <div className="flex items-start justify-between gap-4">
+      {/* No celular os botões ficam embaixo do título: na mesma linha não cabiam e a tela arrastava de lado. */}
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
         <div>
           <h1 className="text-2xl font-semibold">Contas conectadas</h1>
           <p className="mt-1 text-sm text-neutral-400">
             Atendimento automático de Instagram Direct — suas contas conectadas.
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Link
             href="/contas/reservas"
             className="rounded-xl border border-white/10 bg-white/[0.04] px-4 py-2 text-sm text-neutral-300 transition hover:bg-white/[0.08]"

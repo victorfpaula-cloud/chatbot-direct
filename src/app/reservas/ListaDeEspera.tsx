@@ -1,6 +1,6 @@
 import { criarClienteAdmin } from "@/lib/supabase/admin";
 import { STATUS_ATIVOS_DA_ESPERA } from "@/lib/listaDeEspera";
-import { CLASSE_CARTAO_DO_DIA, linkDoWhatsapp } from "./reservasCompartilhado";
+import { CLASSE_CARTAO_DO_DIA, linkDoWhatsapp } from "./estiloDeReservas";
 
 const ROTULO_DO_STATUS: Record<string, string> = {
   aguardando: "Esperando vaga",

@@ -19,11 +19,9 @@ import {
   type Reserva,
   type LimitesPorPeriodo,
   Icone,
-  CAMINHO_PESSOAS,
-  CAMINHO_TICKET,
   CartaoDePeriodo,
-  CLASSE_CARTAO_DO_DIA,
 } from "./reservasCompartilhado";
+import { CAMINHO_PESSOAS, CAMINHO_TICKET, CLASSE_CARTAO_DO_DIA } from "./estiloDeReservas";
 
 type FiltroDePeriodo = "todos" | "almoco" | "jantar";
 
@@ -842,7 +840,7 @@ export async function PainelDeReservas({
 
           // Cabeçalho e períodos moram dentro de UM cartão só (borda+cantos arredondados aqui,
           // não em cada pedaço interno) — classe compartilhada com Antigas/Futuras, ver
-          // CLASSE_CARTAO_DO_DIA em reservasCompartilhado.tsx.
+          // CLASSE_CARTAO_DO_DIA em estiloDeReservas.ts.
           const estiloDoCartaoDoDia = { animationDelay: `${Math.min(indiceDoDia * 60, 240)}ms` };
 
           return usarAcordeaoDeDatas ? (
