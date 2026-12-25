@@ -4,6 +4,16 @@ import {
   enviarMensagemDirect,
   enviarMensagemComBotoes,
 } from "@/lib/metaMessaging";
+import { diaDaSemanaDe, hojeEmSaoPauloISO, nomeDoDia, NOMES_DOS_DIAS, somarDiasISO } from "@/lib/datas";
+import {
+  entenderPedido,
+  entenderQuantidade,
+  entenderResposta,
+  ETAPAS_DA_DATA,
+  naoPedeReservaNova,
+  soPedeReserva,
+  type PedidoEntendido,
+} from "@/lib/entenderReserva";
 import { adicionarLinhaNaPlanilha } from "@/lib/googleSheets";
 import { encerrarEspera, entrarNaListaDeEspera, interpretarRespostaDaEspera } from "@/lib/listaDeEspera";
 import { notificarNovaReserva, notificarLotacaoAtingida, notificarLotacaoParcial } from "@/lib/notificacoesAdmin";
@@ -26,12 +36,27 @@ type Conta = { id: string; access_token: string };
 const RESERVA_DATA_HOJE = "RESERVA_DATA_HOJE";
 const RESERVA_DATA_AMANHA = "RESERVA_DATA_AMANHA";
 const RESERVA_DATA_OUTRO = "RESERVA_DATA_OUTRO";
+/** Botão com uma data certa: RESERVA_DIA_2026-12-26. */
+const RESERVA_DIA = "RESERVA_DIA_";
+const RESERVA_DATA_CERTA = "RESERVA_DATA_CERTA";
 const RESERVA_PERIODO_ALMOCO = "RESERVA_PERIODO_ALMOCO";
 const RESERVA_PERIODO_JANTAR = "RESERVA_PERIODO_JANTAR";
 const RESERVA_CONFIRMAR_SIM = "RESERVA_CONFIRMAR_SIM";
 const RESERVA_CONFIRMAR_NAO = "RESERVA_CONFIRMAR_NAO";
 const RESERVA_ESPERA_SIM = "RESERVA_ESPERA_SIM";
 const RESERVA_ESPERA_NAO = "RESERVA_ESPERA_NAO";
+
+function ehBotaoDaReserva(payload: string | undefined): payload is string {
+  return Boolean(payload?.startsWith("RESERVA_"));
+}
+
+const BOTOES_DE_CONFIRMACAO = [
+  { titulo: "Sim, confirmar", payload: RESERVA_CONFIRMAR_SIM },
+  { titulo: "Não, cancelar", payload: RESERVA_CONFIRMAR_NAO },
+];
+
+/** Reserva pra mais longe que isso é rara e quase sempre engano: o bot confere o dia antes. */
+const DIAS_SEM_CONFERIR = 30;
 
 // Modo "horário livre" (pedido do Victor, 19/10/2026 — primeiro cliente com essas regras: aceita
 // reserva pro mesmo dia até mais tarde, e quem reserva digita o horário, não escolhe só Almoço ou
@@ -79,13 +104,10 @@ export function diaDaSemanaFechado(diasFechados: number[] | null | undefined, da
   return diasFechados.includes(diaDaSemana);
 }
 
-/** Só vale no modo "Por período" — no modo "Por horário livre" quem decide dia fechado é
- * `reserva_horarios` (ver janelaDoDiaDaSemana), não essa coluna. */
-function diaFechadoNoModoPeriodo(
-  config: { reserva_modo?: string | null; reserva_dias_fechados?: number[] | null } | null | undefined,
-  dataISO: string
-): boolean {
-  if (config?.reserva_modo === "horario") return false;
+/** Dia da semana em que a casa não recebe reserva. No modo "Por horário livre" quem decide é
+ * `reserva_horarios`; no modo "Por período", `reserva_dias_fechados`. */
+function diaFechado(config: any, dataISO: string): boolean {
+  if (config?.reserva_modo === "horario") return !janelaDoDiaDaSemana(config.reserva_horarios, dataISO);
   return diaDaSemanaFechado(config?.reserva_dias_fechados, dataISO);
 }
 
@@ -115,10 +137,11 @@ export function formatarHoraMinuto(h: number, m: number): string {
 // trata como abandonada: apaga o estado e deixa a mensagem nova seguir pro caminho normal.
 const TIMEOUT_CONVERSA_ABANDONADA_MS = 60 * 60 * 1000;
 
-// Anexada em toda mensagem de "não entendi" do fluxo — deixa claro que dá pra sair a qualquer
-// momento (ver `ehPedidoDeCancelamento`), em vez de só repetir a pergunta sem dar opção nenhuma
-// pra quem mudou de ideia ou perguntou outra coisa sem querer mais continuar a reserva.
-const SUGESTAO_DE_CANCELAR = ' Se preferir, digite "cancelar" pra encerrar essa reserva.';
+// Vai junto do pedido repetido: dá pra sair da reserva a qualquer momento (ver `ehPedidoDeCancelamento`).
+const SUGESTAO_DE_CANCELAR = ' Se mudou de ideia, digite "cancelar".';
+const CANCELAR_COM_A_EQUIPE = "Pra cancelar, fale com a equipe.";
+const SO_MUDA_PESSOAS =
+  'Por aqui eu só consigo mudar o número de pessoas: pra outro dia ou horário, é só fazer uma reserva nova. Pra deixar como está, digite "sair".';
 
 // Palavras que, junto com a palavra-chave de reserva (ex: "reserva"), indicam que a pessoa já TEM
 // uma reserva e quer mexer nela — não fazer uma nova. Usado só como ponto de partida (a conta pode
@@ -140,14 +163,15 @@ export function mensagemBateComPalavraChaveDeReserva(
   config: { palavra_chave_reserva?: string | null; reserva_habilitada?: boolean | null } | null | undefined,
   textoDaMensagem: string | null | undefined
 ): boolean {
-  const variacoes = config?.reserva_habilitada
-    ? (config?.palavra_chave_reserva ?? "")
-        .split(",")
-        .map((v: string) => normalizar(v.trim()))
-        .filter((v: string) => v.length > 0)
-    : [];
+  return (
+    Boolean(config?.reserva_habilitada && textoDaMensagem) &&
+    variacoes(config?.palavra_chave_reserva).some((v) => normalizar(textoDaMensagem!).includes(v))
+  );
+}
 
-  return variacoes.length > 0 && !!textoDaMensagem && variacoes.some((v) => normalizar(textoDaMensagem).includes(v));
+/** "reserva, reservar" → cada variação separada, sem acento. */
+function variacoes(texto: string | null | undefined): string[] {
+  return (texto ?? "").split(",").map((v) => normalizar(v.trim())).filter(Boolean);
 }
 
 /**
@@ -165,109 +189,67 @@ export async function processarMensagemDeReserva(
     typeof mensagem?.text === "string" ? mensagem.text : undefined;
   const payloadDoBotao: string | undefined = mensagem?.quick_reply?.payload;
 
-  const { data: config, error: erroAoBuscarConfig } = await admin
-    .from("chatbot_account_settings")
-    .select(
-      "palavra_chave_reserva, reserva_habilitada, reserva_pausa_ativa, reserva_pausa_mensagem, reserva_cutoff_horario, reserva_msg_inicial, reserva_msg_pergunta_data, reserva_datas_bloqueadas, palavra_chave_alterar_reserva, alteracao_cutoff_horario, reserva_modo, reserva_dias_fechados"
-    )
-    .eq("account_id", conta.id)
-    .maybeSingle();
+  const [{ data: config, error: erroAoBuscarConfig }, { data: conversaEncontrada, error: erroAoBuscarConversa }] =
+    await Promise.all([
+      buscarConfig(admin, conta.id),
+      admin
+        .from("chatbot_conversations")
+        .select("id, fluxo_atual, etapa_atual, dados_coletados, atualizado_em")
+        .eq("account_id", conta.id)
+        .eq("instagram_scoped_id", idDoCliente)
+        .in("fluxo_atual", ["reserva", "alterar_reserva"])
+        .maybeSingle(),
+    ]);
 
   if (erroAoBuscarConfig) throw erroAoBuscarConfig;
+  if (erroAoBuscarConversa) throw erroAoBuscarConversa;
 
-  // O campo "Palavra-chave da Reserva" aceita várias variações separadas por vírgula (ex: "reserva,
-  // reservas, reservar") — igual ao campo de palavra-chave normal da aba Palavras-chave. Cada
-  // variação é comparada separadamente contra a mensagem; basta UMA bater pra iniciar o fluxo.
-  //
   // `reserva_habilitada` é o interruptor geral da função (botão "Ativar/Desativar reservas" em
-  // /contas) — nem toda página conectada vai usar reserva, então desligada aqui bloqueia o início
-  // do fluxo mesmo que uma palavra-chave tenha ficado configurada de antes.
-  const variacoesDaPalavraChaveDeReserva = config?.reserva_habilitada
-    ? (config?.palavra_chave_reserva ?? "")
-        .split(",")
-        .map((v: string) => normalizar(v.trim()))
-        .filter((v: string) => v.length > 0)
-    : [];
-
-  const bateuPalavraChave =
-    variacoesDaPalavraChaveDeReserva.length > 0 &&
-    !!textoDaMensagem &&
-    variacoesDaPalavraChaveDeReserva.some((variacao: string) => normalizar(textoDaMensagem).includes(variacao));
+  // /contas): desligada, a palavra-chave que ficou configurada de antes não abre reserva nenhuma.
+  const bateuPalavraChave = mensagemBateComPalavraChaveDeReserva(config, textoDaMensagem);
 
   // Intenção de ALTERAR uma reserva já existente (ex: "quero mudar minha reserva pra 9 pessoas") —
   // precisa bater a palavra-chave de reserva E uma palavra de alteração ao mesmo tempo, senão
   // "quero fazer uma reserva" (bate só a primeira) seria confundido com isso.
-  const variacoesDeAlteracao = config?.reserva_habilitada
-    ? (config?.palavra_chave_alterar_reserva || PALAVRAS_ALTERACAO_PADRAO)
-        .split(",")
-        .map((v: string) => normalizar(v.trim()))
-        .filter((v: string) => v.length > 0)
-    : [];
-
   const bateuIntencaoDeAlterar =
-    variacoesDeAlteracao.length > 0 &&
     bateuPalavraChave &&
-    !!textoDaMensagem &&
-    variacoesDeAlteracao.some((variacao: string) => normalizar(textoDaMensagem).includes(variacao));
-
-  const { data: conversaEncontrada, error: erroAoBuscarConversa } = await admin
-    .from("chatbot_conversations")
-    .select("id, fluxo_atual, etapa_atual, dados_coletados, atualizado_em")
-    .eq("account_id", conta.id)
-    .eq("instagram_scoped_id", idDoCliente)
-    .in("fluxo_atual", ["reserva", "alterar_reserva"])
-    .maybeSingle();
-
-  if (erroAoBuscarConversa) throw erroAoBuscarConversa;
+    variacoes(config?.palavra_chave_alterar_reserva || PALAVRAS_ALTERACAO_PADRAO).some((v) =>
+      normalizar(textoDaMensagem!).includes(v)
+    );
 
   let conversa = conversaEncontrada;
-  const bateuAlgumaPalavraChave = bateuPalavraChave || bateuIntencaoDeAlterar;
+  if (conversa && Date.now() - new Date(conversa.atualizado_em).getTime() > TIMEOUT_CONVERSA_ABANDONADA_MS) {
+    // "Sim, confirmar" tocado 2 horas depois ainda é um sim, desde que o dia ainda dê.
+    const { data_reserva: data, periodo } = conversa.dados_coletados ?? {};
+    const vale = ehBotaoDaReserva(payloadDoBotao) && (!data || dataAindaAceitaReserva(config, data, periodo));
+    if (!vale) {
+      await encerrarConversa(admin, conversa.id);
+      conversa = null;
+    }
+  }
 
-  if (
-    conversa &&
-    !bateuAlgumaPalavraChave &&
-    Date.now() - new Date(conversa.atualizado_em).getTime() > TIMEOUT_CONVERSA_ABANDONADA_MS
-  ) {
-    await admin.from("chatbot_conversations").delete().eq("id", conversa.id);
-    conversa = null;
+  if (!conversa && config?.reserva_habilitada && ehBotaoDaReserva(payloadDoBotao)) {
+    return responderBotaoSemConversa(admin, conta, idDoCliente, config, payloadDoBotao);
   }
 
   // Checada ANTES da palavra-chave de reserva normal: como "mudar minha reserva" também contém a
   // palavra "reserva", sem essa prioridade o código abaixo recomeçaria uma reserva NOVA do zero em
-  // vez de editar a que já existe.
-  if (bateuIntencaoDeAlterar && conversa?.fluxo_atual !== "alterar_reserva") {
-    if (conversa) {
-      await admin.from("chatbot_conversations").delete().eq("id", conversa.id);
-    }
-    await iniciarFluxoDeAlteracao(admin, conta, idDoCliente, config?.alteracao_cutoff_horario ?? null);
+  // vez de editar a que já existe. Na confirmação, "mudar a reserva" é a que está na tela.
+  const confirmando = conversa?.fluxo_atual === "reserva" && conversa.etapa_atual === "confirmacao";
+  if (bateuIntencaoDeAlterar && !confirmando && conversa?.fluxo_atual !== "alterar_reserva") {
+    if (conversa) await encerrarConversa(admin, conversa.id);
+    await iniciarFluxoDeAlteracao(admin, conta, idDoCliente, config);
     return true;
   }
 
-  if (bateuPalavraChave) {
-    // Bateu a palavra-chave — começa (ou recomeça do zero, se já tinha uma reserva pela metade;
-    // ex: a pessoa desistiu e quer começar de novo).
-    if (conversa) {
-      await admin.from("chatbot_conversations").delete().eq("id", conversa.id);
-    }
+  if (bateuPalavraChave && !bateuIntencaoDeAlterar && !(conversa && continuaAReserva(conversa, textoDaMensagem!))) {
+    if (conversa) await encerrarConversa(admin, conversa.id);
 
-    if (config?.reserva_pausa_ativa) {
-      const mensagemDePausa =
-        config.reserva_pausa_mensagem?.trim() ||
-        "No momento não estamos aceitando novas reservas por aqui. Assim que reabrirmos, avisamos por aqui.";
-      await enviarMensagemDirect(conta.access_token, idDoCliente, mensagemDePausa);
-      return true;
-    }
+    // Quer cancelar, já tem reserva ou vai sem: quem responde é o atendimento normal, que recebe os
+    // dados da reserva da pessoa (ver responderComGemini).
+    if (config?.chatbot_direct_habilitado !== false && naoPedeReservaNova(textoDaMensagem!)) return false;
 
-    await iniciarFluxo(
-      admin,
-      conta,
-      idDoCliente,
-      config?.reserva_cutoff_horario ?? null,
-      config?.reserva_msg_inicial ?? null,
-      config?.reserva_msg_pergunta_data ?? null,
-      config?.reserva_datas_bloqueadas ?? null,
-      config?.reserva_modo !== "horario" ? config?.reserva_dias_fechados ?? null : null
-    );
+    await iniciarFluxo(admin, conta, idDoCliente, config, { texto: textoDaMensagem! });
     return true;
   }
 
@@ -282,7 +264,7 @@ export async function processarMensagemDeReserva(
   // volta pro webhook — sem nenhum comportamento de resposta mudando.
   if (conversa?.fluxo_atual === "alterar_reserva") {
     if (!textoDaMensagem) return false;
-    await continuarFluxoDeAlteracao(admin, conta, idDoCliente, conversa, textoDaMensagem);
+    await continuarFluxoDeAlteracao(admin, conta, idDoCliente, conversa, textoDaMensagem, config);
     return true;
   }
 
@@ -298,11 +280,66 @@ export async function processarMensagemDeReserva(
       await encerrarConversa(admin, conversa.id);
       return false;
     }
-    await continuarFluxo(admin, conta, idDoCliente, conversa, textoDaMensagem, payloadDoBotao);
+    await continuarFluxo(
+      { admin, conta, idDoCliente, conversaId: conversa.id, etapa: conversa.etapa_atual, config, dados: conversa.dados_coletados ?? {} },
+      textoDaMensagem,
+      payloadDoBotao
+    );
     return true;
   }
 
   return false;
+}
+
+/** Botão da reserva tocado depois que ela terminou ou expirou. */
+async function responderBotaoSemConversa(
+  admin: Admin,
+  conta: Conta,
+  idDoCliente: string,
+  config: any,
+  botao: string
+): Promise<boolean> {
+  if (botao === RESERVA_CONFIRMAR_SIM || botao === RESERVA_CONFIRMAR_NAO) {
+    const jaTem = await proximaReservaDoCliente(admin, conta.id, idDoCliente);
+    if (jaTem) {
+      const cancelar = botao === RESERVA_CONFIRMAR_NAO ? ` ${CANCELAR_COM_A_EQUIPE}` : "";
+      await enviarMensagemDirect(conta.access_token, idDoCliente, `Sua reserva está confirmada: ${resumoCurto(jaTem)}.${cancelar}`);
+      return true;
+    }
+    if (botao === RESERVA_CONFIRMAR_NAO) return false;
+    const aviso = "Esse pedido de reserva já expirou, mas a gente faz outro rapidinho.";
+    await iniciarFluxo(admin, conta, idDoCliente, config, { aviso });
+    return true;
+  }
+  if (botao.startsWith("RESERVA_ESPERA_")) return false;
+  await iniciarFluxo(admin, conta, idDoCliente, config, { botao });
+  return true;
+}
+
+/** A palavra "reserva" no meio de uma reserva: é resposta da pergunta atual, ou a pessoa quer recomeçar? */
+function continuaAReserva(conversa: { fluxo_atual: string; etapa_atual: string; dados_coletados: any }, texto: string): boolean {
+  if (conversa.fluxo_atual !== "reserva" || conversa.etapa_atual.startsWith("lista_espera")) return false;
+  if (ehPedidoDeCancelamento(texto)) return true;
+  if (naoPedeReservaNova(texto)) return false;
+  const trazAlgo = querOutroDia(texto) || Object.keys(entenderPedido(texto, hojeEmSaoPauloISO())).length > 0;
+  // Vaga que abriu na lista de espera vale só pro dia pedido: outro pedido é uma reserva nova.
+  if (conversa.dados_coletados?.da_lista_espera) return !trazAlgo && !soPedeReserva(texto);
+  return trazAlgo || (!ETAPAS_DA_DATA.includes(conversa.etapa_atual) && !soPedeReserva(texto));
+}
+
+/** A próxima reserva confirmada desta pessoa na conta (hoje ou depois). */
+export async function proximaReservaDoCliente(admin: Admin, accountId: string, idDoCliente: string) {
+  const { data, error } = await admin
+    .from("chatbot_reservations")
+    .select("id, cliente_nome, data_reserva, periodo, quantidade_pessoas")
+    .eq("account_id", accountId)
+    .eq("instagram_scoped_id", idDoCliente)
+    .gte("data_reserva", hojeEmSaoPauloISO())
+    .order("data_reserva", { ascending: true })
+    .limit(1)
+    .maybeSingle();
+  if (error) console.error("Falha ao buscar a reserva do cliente:", error);
+  return data;
 }
 
 /**
@@ -312,28 +349,9 @@ export async function processarMensagemDeReserva(
  * pega a mais próxima; se um dia isso deixar de ser verdade, o pior caso é editar a reserva errada
  * (mais próxima) em vez de travar — aceitável, e visível no log de alterações.
  */
-async function iniciarFluxoDeAlteracao(
-  admin: Admin,
-  conta: Conta,
-  idDoCliente: string,
-  cutoffAlteracao: string | null
-) {
+async function iniciarFluxoDeAlteracao(admin: Admin, conta: Conta, idDoCliente: string, config: any) {
   const agora = agoraEmSaoPaulo();
-  const hojeISO = paraISO(agora);
-
-  const { data: reserva, error: erroAoBuscarReserva } = await admin
-    .from("chatbot_reservations")
-    .select("id, data_reserva, periodo, quantidade_pessoas")
-    .eq("account_id", conta.id)
-    .eq("instagram_scoped_id", idDoCliente)
-    .gte("data_reserva", hojeISO)
-    .order("data_reserva", { ascending: true })
-    .limit(1)
-    .maybeSingle();
-
-  if (erroAoBuscarReserva) {
-    console.error("Falha ao buscar reserva pra alteração:", erroAoBuscarReserva);
-  }
+  const reserva = await proximaReservaDoCliente(admin, conta.id, idDoCliente);
 
   if (!reserva) {
     await enviarMensagemDirect(
@@ -344,8 +362,8 @@ async function iniciarFluxoDeAlteracao(
     return;
   }
 
-  const ehHoje = reserva.data_reserva === hojeISO;
-  if (ehHoje && passouDoCutoff(cutoffAlteracao, agora.hora, agora.minuto)) {
+  const ehHoje = reserva.data_reserva === paraISO(agora);
+  if (ehHoje && passouDoCutoff(config?.alteracao_cutoff_horario ?? null, agora.hora, agora.minuto)) {
     await enviarMensagemDirect(
       conta.access_token,
       idDoCliente,
@@ -363,15 +381,10 @@ async function iniciarFluxoDeAlteracao(
     atualizado_em: new Date().toISOString(),
   });
 
-  const dataFormatada = formatarDataBR(paraDataSimplesDeISO(reserva.data_reserva));
-  const periodoTexto = reserva.periodo === "almoco" ? " (almoço)" : reserva.periodo === "jantar" ? " (jantar)" : "";
-
   await enviarMensagemDirect(
     conta.access_token,
     idDoCliente,
-    `Sua reserva de ${dataFormatada}${periodoTexto} está pra ${reserva.quantidade_pessoas ?? "?"} pessoa(s). ` +
-      `Pra quantas pessoas você quer mudar?` +
-      SUGESTAO_DE_CANCELAR
+    `Achei sua reserva: ${resumoCurto(reserva)}. Quantas pessoas vão ser no total?\n\n${SO_MUDA_PESSOAS}`
   );
 }
 
@@ -380,34 +393,27 @@ async function continuarFluxoDeAlteracao(
   conta: Conta,
   idDoCliente: string,
   conversa: { id: string; dados_coletados: any },
-  textoDaMensagem: string | undefined
+  textoDaMensagem: string,
+  config: any
 ) {
-  // Mesmo motivo do guard em continuarFluxo (ver comentário lá): mensagem sem texto nenhum (áudio,
-  // imagem, reação, etc.) não é uma resposta de verdade — ignora, em vez de reenviar "não consegui
-  // entender" à toa.
-  if (!textoDaMensagem) return;
-
   if (ehPedidoDeCancelamento(textoDaMensagem)) {
-    await enviarMensagemDirect(conta.access_token, idDoCliente, "Sem problema, não mudei nada na sua reserva.");
+    await enviarMensagemDirect(
+      conta.access_token,
+      idDoCliente,
+      "Sem problema, não mudei nada: sua reserva continua valendo."
+    );
     await encerrarConversa(admin, conversa.id);
     return;
   }
 
-  const novaQuantidade = interpretarQuantidade(textoDaMensagem);
+  const novaQuantidade = entenderQuantidade(textoDaMensagem, hojeEmSaoPauloISO());
   if (!novaQuantidade) {
-    await enviarMensagemDirect(
-      conta.access_token,
-      idDoCliente,
-      "Não consegui entender — pode me dizer só o número de pessoas?" + SUGESTAO_DE_CANCELAR
-    );
+    await enviarMensagemDirect(conta.access_token, idDoCliente, `Quantas pessoas vão ser no total?\n\n${SO_MUDA_PESSOAS}`);
     return;
   }
 
   const dados = conversa.dados_coletados ?? {};
-  const [{ data: config }, { data: reserva }] = await Promise.all([
-    buscarConfig(admin, conta.id),
-    admin.from("chatbot_reservations").select("periodo").eq("id", dados.reservaId).maybeSingle(),
-  ]);
+  const { data: reserva } = await admin.from("chatbot_reservations").select("periodo").eq("id", dados.reservaId).maybeSingle();
   const diaInteiro = config?.reserva_modo === "horario";
   const { data: resultado, error: erroAoAtualizar } = await admin
     .rpc("chatbot_alterar_pessoas_da_reserva", {
@@ -434,7 +440,7 @@ async function continuarFluxoDeAlteracao(
       conta.access_token,
       idDoCliente,
       resultado.situacao === "lotado"
-        ? `Não temos mais lugares pra ${novaQuantidade} pessoas nesse dia. Sua reserva continua valendo pra ${resultado.anterior} pessoa(s).`
+        ? `Não temos mais lugares pra ${gente(novaQuantidade)} nesse dia. Sua reserva continua valendo pra ${gente(resultado.anterior ?? 0)}.`
         : "Não encontrei mais essa reserva por aqui. Se quiser fazer uma nova, é só chamar."
     );
     await encerrarConversa(admin, conversa.id);
@@ -446,7 +452,7 @@ async function continuarFluxoDeAlteracao(
   await enviarMensagemDirect(
     conta.access_token,
     idDoCliente,
-    `Prontinho, atualizei sua reserva pra ${novaQuantidade} pessoa(s).`
+    `Prontinho, atualizei sua reserva pra ${gente(novaQuantidade)}.`
   );
   await encerrarConversa(admin, conversa.id);
 }
@@ -474,167 +480,377 @@ export async function ajustarTotalAcumulado(
   }
 }
 
+// --- Reserva nova ---
+//
+// Cada resposta passa por `entenderResposta`, que pega dia, período (ou horário), pessoas e WhatsApp
+// de onde vierem na frase. `seguirReserva` junta isso ao que já se sabe e pergunta só o que falta.
+
+type Andamento = {
+  admin: Admin;
+  conta: Conta;
+  idDoCliente: string;
+  /** Vazio enquanto a reserva nova ainda não foi gravada. */
+  conversaId?: string;
+  etapa: string;
+  config: any;
+  dados: any;
+  /** Vai antes da primeira mensagem de uma reserva nova. */
+  saudacao?: string;
+};
+
 async function iniciarFluxo(
   admin: Admin,
   conta: Conta,
   idDoCliente: string,
-  cutoff: string | null,
-  mensagemInicial: string | null,
-  mensagemPerguntaData: string | null,
-  datasBloqueadasTexto: string | null,
-  diasFechados: number[] | null
+  config: any,
+  { texto, botao, aviso }: { texto?: string; botao?: string; aviso?: string }
 ) {
+  if (config?.reserva_pausa_ativa) {
+    const mensagemDePausa =
+      config.reserva_pausa_mensagem?.trim() ||
+      "No momento não estamos aceitando novas reservas por aqui. Assim que reabrirmos, avisamos por aqui.";
+    await enviarMensagemDirect(conta.access_token, idDoCliente, mensagemDePausa);
+    return;
+  }
+
   const perfil = await buscarPerfilDoCliente(conta.access_token, idDoCliente);
+  const pedido = botao ? pedidoDoBotao(botao) : entenderPedido(texto, hojeEmSaoPauloISO());
+  const semData = !pedido.dataISO && !pedido.diaTrocado;
+  await seguirReserva(
+    {
+      admin,
+      conta,
+      idDoCliente,
+      etapa: semData && (botao === RESERVA_DATA_OUTRO || querOutroDia(texto)) ? "data_customizada" : "data",
+      config,
+      dados: { nome: perfil.nome, username: perfil.username },
+      // Só existe se a conta tiver configurado uma (campo opcional).
+      saudacao: aviso ?? config?.reserva_msg_inicial?.trim(),
+    },
+    pedido,
+    { escrito: Boolean(texto) }
+  );
+}
 
-  await admin.from("chatbot_conversations").insert({
-    account_id: conta.id,
-    instagram_scoped_id: idDoCliente,
-    fluxo_atual: "reserva",
-    etapa_atual: "data",
-    dados_coletados: { nome: perfil.nome, username: perfil.username },
-    atualizado_em: new Date().toISOString(),
-  });
-
-  // Saudação inicial — só existe se a conta tiver configurado uma (campo opcional). Sem ela, o
-  // fluxo começa direto na pergunta da data, exatamente como sempre funcionou.
-  const saudacao = mensagemInicial?.trim();
-  if (saudacao) {
-    await enviarMensagemDirect(conta.access_token, idDoCliente, saudacao);
+/**
+ * Grava a etapa e o que já se sabe. Na reserva nova é aqui que a conversa nasce, numa gravação só e
+ * antes de qualquer mensagem sair: quem manda "Reserva" e logo depois "pra hoje" não perde a segunda.
+ */
+async function salvarEtapa(r: Andamento, etapa: string) {
+  const linha = { etapa_atual: etapa, dados_coletados: r.dados, atualizado_em: new Date().toISOString() };
+  if (r.conversaId) {
+    await r.admin.from("chatbot_conversations").update(linha).eq("id", r.conversaId);
+    return;
   }
-
-  await perguntarData(conta, idDoCliente, cutoff, mensagemPerguntaData, datasBloqueadasTexto, diasFechados);
+  const { data, error } = await r.admin
+    .from("chatbot_conversations")
+    .upsert(
+      { account_id: r.conta.id, instagram_scoped_id: r.idDoCliente, fluxo_atual: "reserva", ...linha },
+      { onConflict: "account_id,instagram_scoped_id" }
+    )
+    .select("id")
+    .single();
+  // Nada foi enviado ainda: a mensagem volta pra fila e é tentada de novo.
+  if (error) throw error;
+  r.conversaId = data.id;
 }
 
-async function perguntarData(
-  conta: Conta,
-  idDoCliente: string,
-  cutoff: string | null,
-  mensagemPergunta?: string | null,
-  datasBloqueadasTexto?: string | null,
-  diasFechados?: number[] | null
-) {
-  const agora = agoraEmSaoPaulo();
-  const hojeFechadoPorHorario = passouDoCutoff(cutoff, agora.hora, agora.minuto);
-
-  // Além do corte por horário, algumas datas específicas podem estar bloqueadas de propósito
-  // (ex: feriado, dia fechado) — cadastradas em `reserva_datas_bloqueadas`. Se Hoje ou Amanhã
-  // caírem numa data bloqueada, o botão correspondente nem aparece.
-  const datasBloqueadas = datasBloqueadasTexto ? parseDatasBloqueadas(datasBloqueadasTexto) : null;
-  const hojeBloqueadoPorData = !!datasBloqueadas?.has(paraISO(agora));
-  const amanhaBloqueadaPorData = !!datasBloqueadas?.has(paraISO(somarDias(agora, 1)));
-
-  // Dia da semana sempre fechado (ex: Bar do Rodi, domingo — ver diaDaSemanaFechado) — só chega
-  // preenchido quando a conta está no modo "Por período" (quem chama já filtra isso).
-  const hojeFechadoPorDiaSemana = diaDaSemanaFechado(diasFechados, paraISO(agora));
-  const amanhaFechadaPorDiaSemana = diaDaSemanaFechado(diasFechados, paraISO(somarDias(agora, 1)));
-
-  const esconderHoje = hojeFechadoPorHorario || hojeBloqueadoPorData || hojeFechadoPorDiaSemana;
-  const esconderAmanha = amanhaBloqueadaPorData || amanhaFechadaPorDiaSemana;
-
-  const botoes = [
-    ...(esconderHoje ? [] : [{ titulo: "Hoje", payload: RESERVA_DATA_HOJE }]),
-    ...(esconderAmanha ? [] : [{ titulo: "Amanhã", payload: RESERVA_DATA_AMANHA }]),
-    { titulo: "Outro dia", payload: RESERVA_DATA_OUTRO },
-  ];
-
-  const opcoesTexto = botoes.map((b) => b.titulo).join(", ");
-  const aviso = hojeFechadoPorHorario
-    ? "Nossas reservas de hoje já encerraram, mas posso te ajudar pra outro dia. "
-    : "";
-
-  const perguntaBase =
-    mensagemPergunta?.trim() ||
-    `Pra qual dia você quer reservar? Toque num botão abaixo ou digite: ${opcoesTexto}.`;
-
-  await enviarMensagemComBotoes(conta.access_token, idDoCliente, `${aviso}${perguntaBase}`, botoes);
+async function encerrar(r: Andamento) {
+  if (r.conversaId) await encerrarConversa(r.admin, r.conversaId);
 }
 
-async function perguntarPeriodo(
-  conta: Conta,
-  idDoCliente: string,
-  mensagemPergunta: string | null | undefined,
-  periodosHabilitados: Array<"almoco" | "jantar">
-) {
-  const texto = mensagemPergunta?.trim() || "É pro Almoço ou Jantar?";
+/** Manda as partes numa mensagem só, com ou sem botões. */
+async function dizer(r: Andamento, partes: (string | null | undefined)[], botoes?: { titulo: string; payload: string }[]) {
+  const { saudacao } = r;
+  delete r.saudacao;
+  if (saudacao) await enviarMensagemDirect(r.conta.access_token, r.idDoCliente, saudacao);
 
-  const botoes = [
-    ...(periodosHabilitados.includes("almoco") ? [{ titulo: "Almoço", payload: RESERVA_PERIODO_ALMOCO }] : []),
-    ...(periodosHabilitados.includes("jantar") ? [{ titulo: "Jantar", payload: RESERVA_PERIODO_JANTAR }] : []),
-  ];
-
-  await enviarMensagemComBotoes(conta.access_token, idDoCliente, texto, botoes);
+  const texto = partes.filter(Boolean).join("\n\n");
+  if (botoes) await enviarMensagemComBotoes(r.conta.access_token, r.idDoCliente, texto, botoes);
+  else await enviarMensagemDirect(r.conta.access_token, r.idDoCliente, texto);
 }
 
-/** Equivalente a `perguntarPeriodo`, só que pro modo "horário livre" — sem botões (o cliente
- * digita), já que a ideia desse modo é justamente deixar escolher qualquer horário, não só duas
- * opções fixas. Reaproveita o MESMO campo de mensagem configurável que o modo período usa
- * (`reserva_msg_pergunta_periodo`) — a tela de configuração mostra um ou outro, nunca os dois, já
- * que uma conta só está num modo por vez. */
-async function perguntarHorarioLivre(conta: Conta, idDoCliente: string, mensagemPergunta?: string | null) {
-  const texto = mensagemPergunta?.trim() || "Pra que horário você quer reservar? (ex: 20h, 20:00)";
-  await enviarMensagemDirect(conta.access_token, idDoCliente, texto);
+/** A pergunta de cada etapa. `antes` vai na frente, na mesma mensagem. */
+const PERGUNTAS: Record<string, (r: Andamento, antes: string) => Promise<void>> = {
+  data: (r, antes) => {
+    const hoje = hojeEmSaoPauloISO();
+    const amanha = somarDiasISO(hoje, 1);
+    return dizer(
+      r,
+      [
+        antes,
+        r.config?.reserva_msg_pergunta_data?.trim() ||
+          `Pra qual dia você quer reservar? Toque num botão abaixo ou escreva a data, tipo ${dataDeExemplo(r.config)}.`,
+      ],
+      [
+        // Hoje e Amanhã só viram botão quando dá pra reservar neles.
+        ...(problemaComAData(r.config, hoje) ? [] : [{ titulo: "Hoje", payload: RESERVA_DATA_HOJE }]),
+        ...(problemaComAData(r.config, amanha) ? [] : [{ titulo: "Amanhã", payload: RESERVA_DATA_AMANHA }]),
+        { titulo: "Outro dia", payload: RESERVA_DATA_OUTRO },
+      ]
+    );
+  },
+  data_customizada: (r, antes) =>
+    dizer(r, [antes, `Pra qual dia? Pode escrever a data, tipo ${dataDeExemplo(r.config)}, ou o dia da semana.`]),
+  conferir_data: (r, antes) => {
+    const { data_reserva: data, data_reserva_br: dataBR } = r.dados;
+    const dias = Math.round((Date.parse(data) - Date.parse(hojeEmSaoPauloISO())) / 86_400_000);
+    return dizer(
+      r,
+      [antes, `Só pra conferir: ${dataBR} é ${NOMES_DOS_DIAS[diaDaSemanaDe(data)]}, daqui a ${dias} dias. É essa data mesmo?`],
+      [
+        { titulo: "Sim, é essa", payload: RESERVA_DATA_CERTA },
+        { titulo: "Não, outra data", payload: RESERVA_DATA_OUTRO },
+      ]
+    );
+  },
+  // Só aparece pra conta que oferece os dois (ver periodosHabilitadosDaConta).
+  periodo: (r, antes) =>
+    dizer(
+      r,
+      [antes, r.config?.reserva_msg_pergunta_periodo?.trim() || "É pro Almoço ou Jantar?"],
+      [
+        { titulo: "Almoço", payload: RESERVA_PERIODO_ALMOCO },
+        { titulo: "Jantar", payload: RESERVA_PERIODO_JANTAR },
+      ]
+    ),
+  // Mesmo campo configurável da pergunta do período: uma conta só usa um dos dois modos por vez.
+  horario_livre: (r, antes) =>
+    dizer(r, [antes, r.config?.reserva_msg_pergunta_periodo?.trim() || "Pra que horário você quer reservar? (ex: 20h, 20:00)"]),
+  pessoas: (r, antes) =>
+    dizer(r, [antes, r.config?.reserva_msg_pergunta_pessoas?.trim() || "Pra quantas pessoas é a reserva?"]),
+  whatsapp: (r, antes) =>
+    dizer(r, [antes, r.config?.reserva_msg_pergunta_whatsapp?.trim() || "Qual o melhor WhatsApp pra contato?"]),
+  confirmacao: (r) => pedirConfirmacao(r.conta, r.idDoCliente, r.dados),
+};
+
+/** Quando a resposta não ajuda na pergunta atual. Serve também pra um "boa noite" no meio do caminho. */
+const AINDA_FALTA: Record<string, (config: any) => string> = {
+  data: (config) => `Ainda preciso saber o dia da reserva. Pode escrever a data, tipo ${dataDeExemplo(config)}, ou o dia da semana.`,
+  data_customizada: (config) => AINDA_FALTA.data(config),
+  periodo: () => "Ainda preciso saber: é pro Almoço ou Jantar?",
+  horario_livre: () => "Ainda preciso saber o horário. Pode escrever tipo 20h ou 20:00.",
+  pessoas: () => "Ainda preciso saber quantas pessoas vão. Pode escrever só o número total.",
+  whatsapp: () => "Ainda preciso do seu WhatsApp, com DDD.",
+};
+
+/** Um dia próximo que a casa aceita, pra servir de exemplo. Quem copia o exemplo não reserva pra outro ano. */
+function dataDeExemplo(config: any): string {
+  const hoje = hojeEmSaoPauloISO();
+  let dia = somarDiasISO(hoje, 2);
+  for (let i = 3; i < 60 && problemaComAData(config, dia); i++) dia = somarDiasISO(hoje, i);
+  return `${dia.slice(8, 10)}/${dia.slice(5, 7)}`;
 }
 
-/** Depois que a data é escolhida (nos dois caminhos possíveis — Hoje/Amanhã ou data digitada),
- * decide a próxima pergunta: Almoço/Jantar no modo de sempre, ou o horário livre no modo novo. */
-async function avancarParaPeriodoOuHorario(
-  admin: Admin,
-  conversa: { id: string },
-  conta: Conta,
-  idDoCliente: string,
-  dados: any,
-  config:
-    | {
-        reserva_modo?: string | null;
-        reserva_msg_pergunta_periodo?: string | null;
-        reserva_msg_pergunta_pessoas?: string | null;
-        reserva_periodo_almoco_habilitado?: boolean | null;
-        reserva_periodo_jantar_habilitado?: boolean | null;
-      }
-    | null
-    | undefined
-) {
-  if (config?.reserva_modo === "horario") {
-    await atualizarEtapa(admin, conversa.id, "horario_livre", dados);
-    await perguntarHorarioLivre(conta, idDoCliente, config?.reserva_msg_pergunta_periodo);
+function querOutroDia(texto: string | undefined): boolean {
+  return /\boutr[oa] (?:dia|data)\b|^outr[oa]\W*$/.test(normalizar(texto ?? ""));
+}
+
+async function irPara(r: Andamento, etapa: string, antes = "") {
+  await salvarEtapa(r, etapa);
+  await PERGUNTAS[etapa](r, antes);
+}
+
+/** O que cada etapa pergunta, em `dados_coletados`. */
+const CAMPO_DA_ETAPA: Record<string, string> = {
+  data: "data_reserva",
+  data_customizada: "data_reserva",
+  conferir_data: "data_reserva",
+  periodo: "periodo",
+  horario_livre: "periodo",
+  pessoas: "quantidade_pessoas",
+  whatsapp: "whatsapp",
+};
+
+async function seguirReserva(
+  r: Andamento,
+  pedido: PedidoEntendido,
+  opcoes: { escrito?: boolean; dataConferida?: boolean } = {}
+): Promise<void> {
+  const { config, dados } = r;
+  const porHorario = config?.reserva_modo === "horario";
+  const hoje = hojeEmSaoPauloISO();
+  const antes = { ...dados };
+  let aviso = "";
+
+  if (pedido.pessoas) dados.quantidade_pessoas = pedido.pessoas;
+  if (pedido.whatsapp) dados.whatsapp = pedido.whatsapp;
+  if (porHorario && pedido.horario) dados.periodo = formatarHoraMinuto(pedido.horario.h, pedido.horario.m);
+  if (!porHorario && pedido.periodo) dados.periodo = pedido.periodo;
+
+  if (pedido.dataISO || pedido.diaTrocado) {
+    delete dados.data_reserva;
+    delete dados.data_reserva_br;
+  }
+  const problema = pedido.dataISO ? problemaComAData(config, pedido.dataISO) : null;
+  if (pedido.dataISO && !problema) {
+    dados.data_reserva = pedido.dataISO;
+    dados.data_reserva_br = formatarDataBR(paraDataSimplesDeISO(pedido.dataISO));
+  }
+  const mudou = Object.values(CAMPO_DA_ETAPA).filter((campo) => dados[campo] !== antes[campo]);
+
+  if (pedido.diaTrocado) {
+    await perguntarQualDosDoisDias(r, pedido.diaTrocado);
     return;
   }
 
-  const periodosHabilitados = periodosHabilitadosDaConta(config);
+  if (porHorario && dados.periodo) {
+    // Sem o dia ainda, basta caber em algum dia da semana.
+    const janelas = ((config.reserva_horarios ?? []) as JanelaHorarioDoDia[]).filter(
+      (j) => j.ativo && (!dados.data_reserva || j.dia === diaDaSemanaDe(dados.data_reserva))
+    );
+    const horario = janelas.map((j) => encaixarNaJanela(dados.periodo, j)).find(Boolean);
+    const agora = agoraEmSaoPaulo();
+    const jaPassou = horario && dados.data_reserva === hoje && minutosDoDia(horario) <= agora.hora * 60 + agora.minuto;
+    if (horario && !jaPassou) dados.periodo = horario;
+    else if (dados.data_reserva && janelas.length) {
+      delete dados.periodo;
+      aviso = jaPassou
+        ? "Esse horário já passou."
+        : `Pra ${nomeDoDia(dados.data_reserva)} o horário é das ${janelas[0].inicio} às ${janelas[0].fim}.`;
+    }
+  }
+  if (!porHorario) {
+    // Cobre quem escreve "almoço" numa casa que só abre pro jantar. Com um período só, nem pergunta.
+    const periodos = periodosHabilitadosDaConta(config);
+    if (dados.periodo && !periodos.includes(dados.periodo)) {
+      aviso = `Por aqui as reservas são só pro ${periodoLegivel(periodos[0])}.`;
+      delete dados.periodo;
+    }
+    if (periodos.length === 1) dados.periodo = periodos[0];
+  }
 
-  if (periodosHabilitados.length === 1) {
-    // Só um período oferecido (ex: Road, só jantar) — nem pergunta, já segue direto pra
-    // quantidade de pessoas, exatamente como se a pessoa já tivesse respondido.
-    dados.periodo = periodosHabilitados[0];
-    await atualizarEtapa(admin, conversa.id, "pessoas", dados);
-    const perguntaPessoas = config?.reserva_msg_pergunta_pessoas?.trim() || "Pra quantas pessoas é a reserva?";
-    await enviarMensagemDirect(conta.access_token, idDoCliente, perguntaPessoas);
+  // Repete o que entendeu quando podia ter entendido errado: dia e hora escritos, ou mais coisa do
+  // que foi perguntado. Toque em botão e "4 pessoas" seguem direto.
+  const repete = mudou.some(
+    (campo) => dados[campo] && (campo === "data_reserva" || (campo === "periodo" && porHorario) || campo !== CAMPO_DA_ETAPA[r.etapa])
+  );
+  const anotado = resumoCurto(dados, mudou.includes("whatsapp"));
+  const frente = [problema, aviso, opcoes.escrito && repete && anotado ? `Anotei: ${anotado}.` : ""];
+
+  if (!dados.data_reserva) {
+    // Depois de uma data recusada voltam os botões; quem já pediu "Outro dia" continua escrevendo.
+    const etapa = r.etapa === "data_customizada" && !problema ? "data_customizada" : "data";
+    if (!problema && etapa === "data" && problemaComAData(config, hoje) === HOJE_JA_ENCERROU) frente.unshift(HOJE_JA_ENCERROU);
+    await irPara(r, etapa, frente.filter(Boolean).join("\n\n"));
     return;
   }
 
-  await atualizarEtapa(admin, conversa.id, "periodo", dados);
-  await perguntarPeriodo(conta, idDoCliente, config?.reserva_msg_pergunta_periodo, periodosHabilitados);
+  const dataNova = mudou.includes("data_reserva") || r.etapa === "conferir_data";
+  if (dataNova && !opcoes.dataConferida && dados.data_reserva > somarDiasISO(hoje, DIAS_SEM_CONFERIR)) {
+    await irPara(r, "conferir_data", aviso);
+    return;
+  }
+
+  const falta = !dados.periodo ? (porHorario ? "horario_livre" : "periodo") : !dados.quantidade_pessoas ? "pessoas" : null;
+  if (falta) {
+    await irPara(r, falta, frente.filter(Boolean).join("\n\n"));
+    return;
+  }
+
+  // Capacidade é por dia+período no modo de sempre, cada período com o próprio limite (ver
+  // limiteMaximoDoPeriodo); no modo "horário livre" é por DIA inteiro (ver comentário em
+  // prepararConfirmacaoDeReserva), por isso `null` no lugar do período. Recusa mesmo que ninguém
+  // tenha reservado ainda, se só esse pedido já estourar o limite sozinho.
+  const limiteMaximo = limiteMaximoDoPeriodo(config, porHorario ? undefined : dados.periodo);
+  const soVeioOWhatsapp = r.etapa === "whatsapp" && mudou.every((campo) => campo === "whatsapp");
+  if (typeof limiteMaximo === "number" && !soVeioOWhatsapp) {
+    const jaReservado = await somaPessoasReservadas(r.admin, r.conta.id, dados.data_reserva, porHorario ? null : dados.periodo);
+    if (!cabeNoLimite(jaReservado, dados.quantidade_pessoas, limiteMaximo)) {
+      await dizer(r, [
+        config?.reserva_mensagem_limite_maximo?.trim() ||
+          "Nossas reservas do dia já estão encerradas porque todas as mesas já foram preenchidas. Nosso atendimento será apenas por ordem de chegada.",
+      ]);
+      if (!(await oferecerListaDeEspera(r))) await encerrar(r);
+      return;
+    }
+  }
+
+  if (!dados.whatsapp) {
+    await irPara(r, "whatsapp", frente.filter(Boolean).join("\n\n"));
+    return;
+  }
+
+  // As Regras (texto livre, cadastrado por conta — pode ser bem longo) e o resumo da reserva vão em
+  // mensagens de texto simples, SEPARADAS da mensagem com botão — mandar tudo junto deixava o resumo
+  // espremido dentro da mensagem de botão. Numa correção de última hora as regras não se repetem.
+  await salvarEtapa(r, "confirmacao");
+  const regras = config?.reserva_regras_texto?.trim();
+  if (regras && r.etapa !== "confirmacao") await dizer(r, [regras]);
+  await dizer(r, [aviso, `📋 Confirmando:\n${resumoDaReserva(dados)}.`]);
+  await dizer(r, ["Posso confirmar?"], BOTOES_DE_CONFIRMACAO);
 }
 
-async function continuarFluxo(
-  admin: Admin,
-  conta: Conta,
-  idDoCliente: string,
-  conversa: { id: string; etapa_atual: string; dados_coletados: any },
-  textoDaMensagem: string | undefined,
-  payloadDoBotao: string | undefined
-) {
-  const dados = conversa.dados_coletados ?? {};
+/** "às 8" vira 20:00 quando a casa só recebe à noite. null quando não cabe na janela do dia. */
+function encaixarNaJanela(horario: string, janela: JanelaHorarioDoDia): string | null {
+  const pedido = minutosDoDia(horario);
+  const cabe = (minutos: number) => minutos >= minutosDoDia(janela.inicio) && minutos <= minutosDoDia(janela.fim);
+  if (cabe(pedido)) return horario;
+  const aNoite = pedido + 12 * 60;
+  return pedido < 12 * 60 && cabe(aNoite) ? formatarHoraMinuto(Math.floor(aNoite / 60), aNoite % 60) : null;
+}
 
-  // Sem payload de botão E sem texto — a pessoa mandou algo que não é resposta nenhuma (áudio,
-  // imagem, story, figurinha, uma reação de coração numa mensagem nossa, etc.). Bug real visto em
-  // produção (29/09/2026): isso caía direto no switch abaixo como se fosse uma "resposta não
-  // reconhecida", e a etapa de confirmação reenviava os botões "Posso confirmar?" de novo — que,
-  // chegando segundos depois da primeira vez, parecia (e depois é registrado como) uma duplicata
-  // pro cliente, mesmo sem ele ter feito nada duas vezes. Ignora silenciosamente, igual o chatbot
-  // normal (palavra-chave/Gemini) já faz pra mensagem sem texto — nenhuma etapa do fluxo de reserva
-  // deveria reagir a um "não-conteúdo" desses.
-  if (!textoDaMensagem && !payloadDoBotao) return;
+/** "Sábado, 20/12" quando 20/12 é domingo: pergunta com os dois dias em botão. */
+async function perguntarQualDosDoisDias(r: Andamento, { dataISO, diaFalado }: { dataISO: string; diaFalado: number }) {
+  // O dia falado mais perto da data escrita.
+  const distancia = ((diaFalado - diaDaSemanaDe(dataISO) + 10) % 7) - 3;
+  const maisPerto = somarDiasISO(dataISO, distancia);
+  const outroDia = maisPerto < hojeEmSaoPauloISO() ? somarDiasISO(maisPerto, 7) : maisPerto;
+  const botao = (dia: string) => {
+    const nome = nomeDoDia(dia);
+    return { titulo: nome[0].toUpperCase() + nome.slice(1), payload: `${RESERVA_DIA}${dia}` };
+  };
+  const dias = [outroDia, dataISO].sort();
+  r.dados.dias_em_duvida = dias;
+  await salvarEtapa(r, "data_customizada");
+
+  const [nome, data] = nomeDoDia(dataISO).split(", ");
+  await dizer(
+    r,
+    [`${data} é ${nome}, e você falou ${NOMES_DOS_DIAS[diaFalado]}. Qual dos dois dias?`],
+    dias.map(botao)
+  );
+}
+
+/** Toque num botão nosso, no mesmo formato do que é lido de um texto. */
+function pedidoDoBotao(botao: string): PedidoEntendido {
+  const hoje = hojeEmSaoPauloISO();
+  if (botao === RESERVA_DATA_HOJE) return { dataISO: hoje };
+  if (botao === RESERVA_DATA_AMANHA) return { dataISO: somarDiasISO(hoje, 1) };
+  if (botao === RESERVA_PERIODO_ALMOCO) return { periodo: "almoco" };
+  if (botao === RESERVA_PERIODO_JANTAR) return { periodo: "jantar" };
+  if (botao.startsWith(RESERVA_DIA)) return { dataISO: botao.slice(RESERVA_DIA.length) };
+  return {};
+}
+
+function mudaAlgo({ config, dados }: Andamento, pedido: PedidoEntendido): boolean {
+  const quando =
+    config?.reserva_modo === "horario"
+      ? pedido.horario && formatarHoraMinuto(pedido.horario.h, pedido.horario.m)
+      : pedido.periodo;
+  return Boolean(
+    pedido.diaTrocado ||
+      (pedido.dataISO && pedido.dataISO !== dados.data_reserva) ||
+      (pedido.pessoas && pedido.pessoas !== dados.quantidade_pessoas) ||
+      (pedido.whatsapp && pedido.whatsapp !== dados.whatsapp) ||
+      (quando && quando !== dados.periodo)
+  );
+}
+
+async function encerrarSemReservar(r: Andamento) {
+  const { admin, conta, idDoCliente, config, dados } = r;
+  const jaTem = await proximaReservaDoCliente(admin, conta.id, idDoCliente);
+  await dizer(r, [
+    config?.reserva_msg_recusada?.trim() || "Sem problema, fica pra próxima! Se quiser reservar depois, é só chamar de novo.",
+    // Quem já tem uma reserva pode achar que foi ela que cancelou.
+    jaTem && `Sua reserva de ${resumoCurto(jaTem)} continua valendo. ${CANCELAR_COM_A_EQUIPE}`,
+  ]);
+  await encerrar(r);
+  if (dados.da_lista_espera) await encerrarEspera(admin, conta.id, idDoCliente, dados.data_reserva, "desistiu");
+}
+
+async function continuarFluxo(r: Andamento, textoDaMensagem: string | undefined, payloadDoBotao: string | undefined) {
+  const { admin, conta, idDoCliente, conversaId, etapa, config, dados } = r;
 
   // Proteção contra a Meta reentregando o MESMO toque/mensagem do cliente duas vezes com um ID de
   // mensagem diferente cada vez (por isso o dedup por message_id, lá no webhook, não pega esse
@@ -660,7 +876,7 @@ async function continuarFluxo(
     const { data: assinaturaMarcada, error: erroAoMarcarAssinatura } = await admin.rpc(
       "chatbot_marcar_assinatura_processada",
       {
-        p_conversa_id: conversa.id,
+        p_conversa_id: conversaId,
         p_assinatura: assinaturaDestaMensagem,
         p_janela_segundos: JANELA_DUPLICATA_SEGUNDOS,
       }
@@ -670,331 +886,71 @@ async function continuarFluxo(
     if (!assinaturaMarcada) return;
   }
 
-  // Deixa a pessoa desistir a qualquer momento do fluxo (menos na etapa de confirmação final, que
-  // já trata "cancelar"/"não" com sua própria mensagem configurável de recusa, via
-  // `interpretarSimNao` mais abaixo) — sem isso, quem decidisse não querer mais reservar no meio
-  // do caminho ficaria preso respondendo pergunta que não quer mais responder, sem nenhum jeito de
-  // sair a não ser esperar o fluxo expirar sozinho (1h) ou terminar à força.
-  if (
-    conversa.etapa_atual !== "confirmacao" &&
-    conversa.etapa_atual !== "lista_espera" &&
-    !payloadDoBotao &&
-    ehPedidoDeCancelamento(textoDaMensagem)
-  ) {
-    const { data: config } = await buscarConfig(admin, conta.id);
-    const mensagemCancelada =
-      config?.reserva_msg_recusada?.trim() ||
-      "Sem problema, cancelei a reserva por aqui. Se quiser começar de novo, é só chamar.";
-    await enviarMensagemDirect(conta.access_token, idDoCliente, mensagemCancelada);
-    await encerrarConversa(admin, conversa.id);
+  // No toque em botão nosso vale o botão: o título dele ("Hoje") não é lido como texto.
+  const botao = ehBotaoDaReserva(payloadDoBotao) ? payloadDoBotao : undefined;
+  const escrito = botao ? undefined : textoDaMensagem;
+
+  // Deixa a pessoa desistir a qualquer momento — sem isso, quem não quer mais reservar ficaria preso
+  // respondendo pergunta até o fluxo expirar sozinho (1h).
+  if (etapa !== "lista_espera" && (botao === RESERVA_CONFIRMAR_NAO || ehPedidoDeCancelamento(escrito))) {
+    await encerrarSemReservar(r);
     return;
   }
 
-  switch (conversa.etapa_atual) {
-    case "data": {
-      const { data: config } = await buscarConfig(admin, conta.id);
-      const agora = agoraEmSaoPaulo();
-      const hojeFechado = passouDoCutoff(config?.reserva_cutoff_horario ?? null, agora.hora, agora.minuto);
+  const pedido = botao ? pedidoDoBotao(botao) : entenderResposta(etapa, escrito, hojeEmSaoPauloISO());
 
-      const escolha = interpretarData(payloadDoBotao, textoDaMensagem, hojeFechado);
+  // Entre "Sábado, 16/01" e "Domingo, 17/01", a resposta "sábado" é 16/01, não o próximo sábado.
+  const diaEscolhido =
+    escrito &&
+    !/\d/.test(escrito) &&
+    dados.dias_em_duvida?.find((dia: string) => normalizar(escrito).includes(normalizar(NOMES_DOS_DIAS[diaDaSemanaDe(dia)]).split("-")[0]));
+  if (diaEscolhido) pedido.dataISO = diaEscolhido;
+  delete dados.dias_em_duvida;
 
-      if (escolha === "invalido") {
-        await enviarMensagemDirect(
-          conta.access_token,
-          idDoCliente,
-          (hojeFechado
-            ? "Não entendi — pode ser Amanhã ou Outro dia?"
-            : "Não entendi — pode ser Hoje, Amanhã ou Outro dia?") + SUGESTAO_DE_CANCELAR
-        );
+  switch (etapa) {
+    case "conferir_data": {
+      const certa =
+        botao === RESERVA_DATA_CERTA ? true : botao === RESERVA_DATA_OUTRO ? false : interpretarSimNao(undefined, escrito);
+      const mesmaData = !pedido.diaTrocado && (!pedido.dataISO || pedido.dataISO === dados.data_reserva);
+      if (certa === false && mesmaData) {
+        await perguntarOutroDia(r);
         return;
       }
-
-      if (escolha === "outro") {
-        await atualizarEtapa(admin, conversa.id, "data_customizada", dados);
-        await enviarMensagemDirect(
-          conta.access_token,
-          idDoCliente,
-          "Beleza, pra qual data? Pode escrever tipo 15/09."
-        );
-        return;
-      }
-
-      const dataEscolhida = escolha === "hoje" ? agora : somarDias(agora, 1);
-      const dataEscolhidaISO = paraISO(dataEscolhida);
-
-      if (estaBloqueada(dataEscolhidaISO, config?.reserva_datas_bloqueadas) || diaFechadoNoModoPeriodo(config, dataEscolhidaISO)) {
-        await enviarMensagemDirect(
-          conta.access_token,
-          idDoCliente,
-          "Não estamos aceitando reservas nesse dia — pode escolher outra data?"
-        );
-        // Pergunta de novo, já com os botões atualizados (Hoje/Amanhã somem se também
-        // estiverem bloqueados) — assim a pessoa não bate na mesma data de novo sem querer.
-        await perguntarData(
-          conta,
-          idDoCliente,
-          config?.reserva_cutoff_horario ?? null,
-          config?.reserva_msg_pergunta_data,
-          config?.reserva_datas_bloqueadas,
-          config?.reserva_modo !== "horario" ? config?.reserva_dias_fechados ?? null : null
-        );
-        return;
-      }
-
-      dados.data_reserva = dataEscolhidaISO;
-      dados.data_reserva_br = formatarDataBR(dataEscolhida);
-      await avancarParaPeriodoOuHorario(admin, conversa, conta, idDoCliente, dados, config);
-      return;
-    }
-
-    case "data_customizada": {
-      const { data: config } = await buscarConfig(admin, conta.id);
-      const agora = agoraEmSaoPaulo();
-      const dataLivre = textoDaMensagem ? parseDataLivre(textoDaMensagem, agora) : null;
-
-      if (!dataLivre) {
-        await enviarMensagemDirect(
-          conta.access_token,
-          idDoCliente,
-          "Não consegui entender essa data — pode escrever no formato dia/mês, tipo 15/09?" +
-            SUGESTAO_DE_CANCELAR
-        );
-        return;
-      }
-
-      const dataLivreISO = paraISO(dataLivre);
-
-      // Pedido do Victor (09/10/2026): cliente digitou uma data com o ano por extenso (ex:
-      // "09/09/2026") já passada esse ano, e como só tinha a checagem de bloqueada aqui, a reserva
-      // seguiu em frente — ninguém notou na entrada porque o dia parecia "normal" na planilha/
-      // painel. Sem ano, parseDataLivre já empurra pro ano seguinte sozinho (ver lá) — só o ano
-      // explícito escapava dessa proteção. Mesma regra de "data < hoje" que a reserva externa
-      // (/api/r/[slug]/reservar) já aplicava — agora os dois canais recusam igual.
-      if (dataLivreISO < paraISO(agora)) {
-        await enviarMensagemDirect(
-          conta.access_token,
-          idDoCliente,
-          "Essa data já passou — pode escrever uma data a partir de hoje?" + SUGESTAO_DE_CANCELAR
-        );
-        return;
-      }
-
-      if (estaBloqueada(dataLivreISO, config?.reserva_datas_bloqueadas) || diaFechadoNoModoPeriodo(config, dataLivreISO)) {
-        await enviarMensagemDirect(
-          conta.access_token,
-          idDoCliente,
-          "Não estamos aceitando reservas nesse dia — pode tentar outra data?"
-        );
-        return;
-      }
-
-      dados.data_reserva = dataLivreISO;
-      dados.data_reserva_br = formatarDataBR(dataLivre);
-      await avancarParaPeriodoOuHorario(admin, conversa, conta, idDoCliente, dados, config);
-      return;
-    }
-
-    case "horario_livre": {
-      const { data: config } = await buscarConfig(admin, conta.id);
-      const horarioLivre = textoDaMensagem ? parseHorarioLivre(textoDaMensagem) : null;
-
-      if (!horarioLivre) {
-        await enviarMensagemDirect(
-          conta.access_token,
-          idDoCliente,
-          "Não consegui entender esse horário — pode escrever tipo 20h ou 20:00?" + SUGESTAO_DE_CANCELAR
-        );
-        return;
-      }
-
-      const janela = janelaDoDiaDaSemana(
-        config?.reserva_horarios as JanelaHorarioDoDia[] | null | undefined,
-        dados.data_reserva
-      );
-
-      if (!janela) {
-        await enviarMensagemDirect(
-          conta.access_token,
-          idDoCliente,
-          "Não estamos aceitando reserva nesse dia — pode escolher outra data?" + SUGESTAO_DE_CANCELAR
-        );
-        return;
-      }
-
-      const minutosPedidos = horarioLivre.h * 60 + horarioLivre.m;
-      const minutosInicio = minutosDoDia(janela.inicio);
-      const minutosFim = minutosDoDia(janela.fim);
-
-      if (minutosPedidos < minutosInicio || minutosPedidos > minutosFim) {
-        await enviarMensagemDirect(
-          conta.access_token,
-          idDoCliente,
-          `Nosso horário pra esse dia é de ${janela.inicio} até ${janela.fim} — pode escolher um horário dentro dessa janela?` +
-            SUGESTAO_DE_CANCELAR
-        );
-        return;
-      }
-
-      dados.periodo = formatarHoraMinuto(horarioLivre.h, horarioLivre.m);
-      await atualizarEtapa(admin, conversa.id, "pessoas", dados);
-
-      const perguntaPessoas = config?.reserva_msg_pergunta_pessoas?.trim() || "Pra quantas pessoas é a reserva?";
-      await enviarMensagemDirect(conta.access_token, idDoCliente, perguntaPessoas);
-      return;
-    }
-
-    case "periodo": {
-      const { data: configPeriodo } = await buscarConfig(admin, conta.id);
-      const periodosHabilitados = periodosHabilitadosDaConta(configPeriodo);
-      const periodo = interpretarPeriodo(payloadDoBotao, textoDaMensagem);
-
-      // Segunda checagem (além de avancarParaPeriodoOuHorario só oferecer os botões habilitados)
-      // — cobre quem digita "almoço" na mão mesmo sem o botão aparecer, numa conta que desligou o
-      // almoço.
-      if (!periodo || !periodosHabilitados.includes(periodo)) {
-        const opcoesTexto = periodosHabilitados.map((p) => (p === "almoco" ? "Almoço" : "Jantar")).join(" ou ");
-        await enviarMensagemDirect(
-          conta.access_token,
-          idDoCliente,
-          `Não entendi — é pro ${opcoesTexto}?` + SUGESTAO_DE_CANCELAR
-        );
-        return;
-      }
-      dados.periodo = periodo;
-      await atualizarEtapa(admin, conversa.id, "pessoas", dados);
-
-      const perguntaPessoas = configPeriodo?.reserva_msg_pergunta_pessoas?.trim() || "Pra quantas pessoas é a reserva?";
-      await enviarMensagemDirect(conta.access_token, idDoCliente, perguntaPessoas);
-      return;
-    }
-
-    case "pessoas": {
-      const quantidade = interpretarQuantidade(textoDaMensagem);
-      if (!quantidade) {
-        await enviarMensagemDirect(
-          conta.access_token,
-          idDoCliente,
-          "Não consegui entender — pode me dizer só o número de pessoas?" + SUGESTAO_DE_CANCELAR
-        );
-        return;
-      }
-
-      const { data: config } = await buscarConfig(admin, conta.id);
-      const modoHorarioLivre = config?.reserva_modo === "horario";
-      const limiteMaximo = limiteMaximoDoPeriodo(config, modoHorarioLivre ? undefined : dados.periodo);
-
-      if (typeof limiteMaximo === "number") {
-        // Capacidade é por dia+período no modo de sempre, cada período com o próprio limite
-        // configurável (almoço e jantar podem ter números diferentes — ver limiteMaximoDoPeriodo)
-        // — no modo "horário livre" é por DIA inteiro (ver comentário em
-        // prepararConfirmacaoDeReserva), por isso `null` no lugar do período. Soma quem já está
-        // confirmado em chatbot_reservations pra essa data(+período) MAIS a quantidade que essa
-        // pessoa está pedindo agora. Recusa mesmo que ninguém tenha reservado ainda, se só o
-        // pedido dela já estourar o limite sozinho.
-        const jaReservado = await somaPessoasReservadas(
-          admin,
-          conta.id,
-          dados.data_reserva,
-          modoHorarioLivre ? null : dados.periodo
-        );
-
-        if (!cabeNoLimite(jaReservado, quantidade, limiteMaximo)) {
-          const mensagem =
-            config?.reserva_mensagem_limite_maximo?.trim() ||
-            "Nossas reservas do dia já estão encerradas porque todas as mesas já foram preenchidas. Nosso atendimento será apenas por ordem de chegada.";
-          await enviarMensagemDirect(conta.access_token, idDoCliente, mensagem);
-          dados.quantidade_pessoas = quantidade;
-          if (!(await oferecerListaDeEspera(admin, conta, idDoCliente, conversa.id, dados, config))) {
-            await encerrarConversa(admin, conversa.id);
-          }
-          return;
-        }
-      }
-
-      dados.quantidade_pessoas = quantidade;
-      await atualizarEtapa(admin, conversa.id, "whatsapp", dados);
-
-      const perguntaWhatsapp = config?.reserva_msg_pergunta_whatsapp?.trim() || "Qual o melhor WhatsApp pra contato?";
-      await enviarMensagemDirect(conta.access_token, idDoCliente, perguntaWhatsapp);
-      return;
-    }
-
-    case "whatsapp": {
-      const whatsapp = textoDaMensagem?.trim();
-      const digitos = whatsapp?.replace(/\D/g, "") ?? "";
-
-      if (!whatsapp || digitos.length < 8) {
-        await enviarMensagemDirect(
-          conta.access_token,
-          idDoCliente,
-          "Não consegui entender — pode mandar o número de WhatsApp, com DDD?" + SUGESTAO_DE_CANCELAR
-        );
-        return;
-      }
-
-      dados.whatsapp = whatsapp;
-      await atualizarEtapa(admin, conversa.id, "confirmacao", dados);
-
-      const { data: config } = await buscarConfig(admin, conta.id);
-      const regras = config?.reserva_regras_texto?.trim();
-      // Modo "horário livre": dados.periodo já é o horário digitado (ex: "20:00") — mostra literal
-      // no resumo. Bug real antes dessa checagem: qualquer periodo que não fosse "almoco" caía em
-      // "jantar" por padrão, então o resumo de uma reserva por horário livre sempre dizia "jantar"
-      // errado (nunca mostrava o horário de verdade).
-      const periodoTexto =
-        dados.periodo === "almoco" ? "almoço" : dados.periodo === "jantar" ? "jantar" : dados.periodo;
-
-      // As Regras (texto livre, cadastrado por conta — pode ser bem longo) e o resumo da reserva
-      // vão numa mensagem de texto simples, SEPARADA da mensagem com botão — mandar tudo junto
-      // (resumo + pergunta + botões) deixava o resumo meio escondido/espremido dentro da mensagem
-      // de botão. Assim o resumo aparece bem visível, e a mensagem com botão fica só com a
-      // pergunta curta.
-      if (regras) {
-        await enviarMensagemDirect(conta.access_token, idDoCliente, regras);
-      }
-
-      await enviarMensagemDirect(
-        conta.access_token,
-        idDoCliente,
-        `📋 Confirmando:\n${dados.quantidade_pessoas} pessoa(s), dia ${dados.data_reserva_br}, ${periodoTexto}.`
-      );
-
-      await enviarMensagemComBotoes(conta.access_token, idDoCliente, "Posso confirmar?", [
-        { titulo: "Sim, confirmar", payload: RESERVA_CONFIRMAR_SIM },
-        { titulo: "Não, cancelar", payload: RESERVA_CONFIRMAR_NAO },
-      ]);
+      const conferida = mesmaData && (certa === true || Boolean(pedido.dataISO));
+      await seguirReserva(r, pedido, { escrito: !botao, dataConferida: conferida });
       return;
     }
 
     case "confirmacao": {
-      const confirmou = interpretarSimNao(payloadDoBotao, textoDaMensagem);
+      // "Sim, mas somos 5" corrige e pergunta de novo: confirmar com o número velho seria pior que um
+      // toque a mais. A vaga que abriu na lista de espera vale só pro que foi pedido.
+      if (!dados.da_lista_espera && mudaAlgo(r, pedido)) {
+        await seguirReserva(r, pedido, { escrito: !botao });
+        return;
+      }
+      if (!dados.da_lista_espera && (botao === RESERVA_DATA_OUTRO || querOutroDia(escrito))) {
+        await perguntarOutroDia(r);
+        return;
+      }
+
+      const confirmou = interpretarSimNao(botao, escrito);
 
       if (confirmou === null) {
-        // Resposta não reconhecida — reenvia só os botões de novo (sem repetir texto explicando,
-        // já que os botões já deixam claro o que fazer).
-        await enviarMensagemComBotoes(conta.access_token, idDoCliente, "Posso confirmar?", [
-          { titulo: "Sim, confirmar", payload: RESERVA_CONFIRMAR_SIM },
-          { titulo: "Não, cancelar", payload: RESERVA_CONFIRMAR_NAO },
-        ]);
+        const quando = config?.reserva_modo === "horario" ? "horário" : "período";
+        const explicacao = dados.da_lista_espera
+          ? `Essa vaga é pro que você tinha pedido: ${resumoDaReserva(dados)}.`
+          : `Por aqui eu só anoto o dia, o ${quando} e o número de pessoas. Pra mudar um deles, é só escrever.`;
+        await dizer(r, [`${explicacao} Posso confirmar assim?`], BOTOES_DE_CONFIRMACAO);
         return;
       }
 
       if (!confirmou) {
-        const { data: config } = await buscarConfig(admin, conta.id);
-        const mensagemRecusada =
-          config?.reserva_msg_recusada?.trim() ||
-          "Sem problema, fica pra próxima! Se quiser reservar depois, é só chamar de novo.";
-        await enviarMensagemDirect(conta.access_token, idDoCliente, mensagemRecusada);
-        await encerrarConversa(admin, conversa.id);
-        if (dados.da_lista_espera) await encerrarEspera(admin, conta.id, idDoCliente, dados.data_reserva, "desistiu");
+        await encerrarSemReservar(r);
         return;
       }
 
-      const resultado = await finalizarReserva(admin, conta, idDoCliente, dados);
-      if (resultado.lotado && (await oferecerListaDeEspera(admin, conta, idDoCliente, conversa.id, dados, resultado.config))) {
-        return;
-      }
-      await encerrarConversa(admin, conversa.id);
+      const lotou = await finalizarReserva(r);
+      if (!(lotou && (await oferecerListaDeEspera(r)))) await encerrar(r);
       return;
     }
 
@@ -1008,13 +964,13 @@ async function continuarFluxo(
 
       if (!quer) {
         await enviarMensagemDirect(conta.access_token, idDoCliente, "Tudo bem! Se quiser reservar pra outro dia, é só chamar.");
-        await encerrarConversa(admin, conversa.id);
+        await encerrar(r);
         await encerrarEspera(admin, conta.id, idDoCliente, dados.data_reserva, "desistiu");
         return;
       }
 
       if (!dados.whatsapp) {
-        await atualizarEtapa(admin, conversa.id, "lista_espera_whatsapp", dados);
+        await salvarEtapa(r, "lista_espera_whatsapp");
         await enviarMensagemDirect(
           conta.access_token,
           idDoCliente,
@@ -1023,7 +979,7 @@ async function continuarFluxo(
         return;
       }
 
-      await concluirEntradaNaEspera(admin, conta, idDoCliente, conversa.id, dados);
+      await concluirEntradaNaEspera(r);
       return;
     }
 
@@ -1038,57 +994,90 @@ async function continuarFluxo(
         return;
       }
       dados.whatsapp = whatsapp;
-      await concluirEntradaNaEspera(admin, conta, idDoCliente, conversa.id, dados);
+      await concluirEntradaNaEspera(r);
       return;
     }
 
     default: {
-      // Etapa desconhecida (não deveria acontecer) — encerra o fluxo pra não travar a conversa
-      // num estado sem saída.
-      await encerrarConversa(admin, conversa.id);
+      // Etapa desconhecida (não deveria acontecer) — encerra o fluxo pra não travar a conversa num
+      // estado sem saída.
+      if (!AINDA_FALTA[etapa]) {
+        await encerrar(r);
+        return;
+      }
+      const vazio = Object.keys(pedido).length === 0;
+      if (botao === RESERVA_DATA_OUTRO || (vazio && querOutroDia(escrito))) {
+        await perguntarOutroDia(r);
+        return;
+      }
+      if (vazio) {
+        await dizer(r, [AINDA_FALTA[etapa](config) + SUGESTAO_DE_CANCELAR]);
+        return;
+      }
+      await seguirReserva(r, pedido, { escrito: !botao });
       return;
     }
   }
 }
 
-/** "4 pessoa(s), dia 27/12/2026, jantar" (ou o horário, no modo livre). */
+async function perguntarOutroDia(r: Andamento) {
+  delete r.dados.data_reserva;
+  delete r.dados.data_reserva_br;
+  await irPara(r, "data_customizada");
+}
+
+function gente(quantidade: number): string {
+  return quantidade === 1 ? "1 pessoa" : `${quantidade} pessoas`;
+}
+
+/** No modo "horário livre", `periodo` já é o próprio horário ("20:00"). */
+function periodoLegivel(periodo: string | null | undefined): string {
+  return periodo === "almoco" ? "almoço" : periodo ?? "";
+}
+
+/** "sábado, 26/12, jantar, 4 pessoas", com o que já se sabe. */
+export function resumoCurto(dados: any, comWhatsapp = false): string {
+  return [
+    dados.data_reserva && nomeDoDia(dados.data_reserva),
+    periodoLegivel(dados.periodo),
+    dados.quantidade_pessoas && gente(dados.quantidade_pessoas),
+    comWhatsapp && dados.whatsapp && `WhatsApp ${dados.whatsapp}`,
+  ]
+    .filter(Boolean)
+    .join(", ");
+}
+
+/** "4 pessoas, dia 27/12/2026 (domingo), jantar" (ou o horário, no modo livre). */
 export function resumoDaReserva(dados: any): string {
-  const periodo = dados.periodo === "almoco" ? "almoço" : dados.periodo;
-  return `${dados.quantidade_pessoas} pessoa(s), dia ${dados.data_reserva_br}${periodo ? `, ${periodo}` : ""}`;
+  const diaDaSemana = dados.data_reserva ? ` (${NOMES_DOS_DIAS[diaDaSemanaDe(dados.data_reserva)]})` : "";
+  const periodo = periodoLegivel(dados.periodo);
+  return `${gente(dados.quantidade_pessoas)}, dia ${dados.data_reserva_br}${diaDaSemana}${periodo ? `, ${periodo}` : ""}`;
 }
 
 /** Período lotado: oferece aviso se abrir vaga. Devolve false quando não cabe oferecer. */
-async function oferecerListaDeEspera(
-  admin: Admin,
-  conta: Conta,
-  idDoCliente: string,
-  conversaId: string,
-  dados: any,
-  config: any
-): Promise<boolean> {
+async function oferecerListaDeEspera(r: Andamento): Promise<boolean> {
+  const { config, dados } = r;
   if (!config || config.reserva_lista_espera_habilitada === false || !dados.data_reserva) return false;
   const limite = limiteMaximoDoPeriodo(config, config.reserva_modo === "horario" ? undefined : dados.periodo);
   // Grupo maior que a casa inteira: nunca abriria vaga.
   if (typeof limite !== "number" || !cabeNoLimite(0, dados.quantidade_pessoas, limite)) return false;
 
-  await atualizarEtapa(admin, conversaId, "lista_espera", dados);
-  await enviarMensagemComBotoes(conta.access_token, idDoCliente, "Se abrir uma vaga nesse dia, quer que eu te avise?", [
+  await salvarEtapa(r, "lista_espera");
+  await dizer(r, ["Se abrir uma vaga nesse dia, quer que eu te avise?"], [
     { titulo: "Sim, me avise", payload: RESERVA_ESPERA_SIM },
     { titulo: "Não, obrigado", payload: RESERVA_ESPERA_NAO },
   ]);
   return true;
 }
 
-async function concluirEntradaNaEspera(admin: Admin, conta: Conta, idDoCliente: string, conversaId: string, dados: any) {
-  const entrou = await entrarNaListaDeEspera(admin, conta.id, idDoCliente, dados);
-  await enviarMensagemDirect(
-    conta.access_token,
-    idDoCliente,
+async function concluirEntradaNaEspera(r: Andamento) {
+  const entrou = await entrarNaListaDeEspera(r.admin, r.conta.id, r.idDoCliente, r.dados);
+  await dizer(r, [
     entrou
-      ? `Pronto, você está na lista de espera: ${resumoDaReserva(dados)}. Se abrir uma vaga, a gente te avisa. Ainda não é uma reserva confirmada, tá?`
-      : "Deu um probleminha aqui pra te colocar na lista — pode tentar de novo em alguns minutos?"
-  );
-  await encerrarConversa(admin, conversaId);
+      ? `Pronto, você está na lista de espera: ${resumoDaReserva(r.dados)}. Se abrir uma vaga, a gente te avisa. Ainda não é uma reserva confirmada, tá?`
+      : "Deu um probleminha aqui pra te colocar na lista — pode tentar de novo em alguns minutos?",
+  ]);
+  await encerrar(r);
 }
 
 const TEXTO_DE_RESERVA_PARADA =
@@ -1111,60 +1100,48 @@ export async function lembrarReservaParada(
   const dados = conversa.dados_coletados ?? {};
   if (dados.data_reserva && !dataAindaAceitaReserva(config, dados.data_reserva, dados.periodo)) return false;
 
-  const token = conta.access_token;
-  const perguntas: Record<string, () => Promise<unknown>> = {
-    data: () =>
-      perguntarData(
-        conta,
-        idDoCliente,
-        config.reserva_cutoff_horario ?? null,
-        config.reserva_msg_pergunta_data,
-        config.reserva_datas_bloqueadas,
-        config.reserva_modo !== "horario" ? config.reserva_dias_fechados ?? null : null
-      ),
-    data_customizada: () => enviarMensagemDirect(token, idDoCliente, "Pra qual data você quer reservar? Pode escrever tipo 15/09."),
-    horario_livre: () => perguntarHorarioLivre(conta, idDoCliente, config.reserva_msg_pergunta_periodo),
-    periodo: () => perguntarPeriodo(conta, idDoCliente, config.reserva_msg_pergunta_periodo, periodosHabilitadosDaConta(config)),
-    pessoas: () =>
-      enviarMensagemDirect(token, idDoCliente, config.reserva_msg_pergunta_pessoas?.trim() || "Pra quantas pessoas é a reserva?"),
-    whatsapp: () =>
-      enviarMensagemDirect(token, idDoCliente, config.reserva_msg_pergunta_whatsapp?.trim() || "Qual o melhor WhatsApp pra contato?"),
-    confirmacao: () => pedirConfirmacao(conta, idDoCliente, dados),
-  };
-  const perguntar = perguntas[conversa.etapa_atual];
+  const perguntar = PERGUNTAS[conversa.etapa_atual];
   if (!perguntar || !(await reivindicar())) return false;
 
-  await enviarMensagemDirect(token, idDoCliente, TEXTO_DE_RESERVA_PARADA);
-  await perguntar();
+  await enviarMensagemDirect(conta.access_token, idDoCliente, TEXTO_DE_RESERVA_PARADA);
+  await perguntar({ admin, conta, idDoCliente, etapa: conversa.etapa_atual, config, dados }, "");
   return true;
 }
 
 export async function pedirConfirmacao(conta: Conta, idDoCliente: string, dados: any) {
-  await enviarMensagemComBotoes(conta.access_token, idDoCliente, `${resumoDaReserva(dados)}. Posso confirmar?`, [
-    { titulo: "Sim, confirmar", payload: RESERVA_CONFIRMAR_SIM },
-    { titulo: "Não, cancelar", payload: RESERVA_CONFIRMAR_NAO },
-  ]);
+  await enviarMensagemComBotoes(conta.access_token, idDoCliente, `${resumoDaReserva(dados)}. Posso confirmar?`, BOTOES_DE_CONFIRMACAO);
+}
+
+const HOJE_JA_ENCERROU = "Nossas reservas de hoje já encerraram, mas posso te ajudar pra outro dia.";
+
+/** Por que não dá pra reservar nesse dia (frase pro cliente), ou null quando dá. */
+function problemaComAData(config: any, dataISO: string): string | null {
+  const agora = agoraEmSaoPaulo();
+  const hoje = paraISO(agora);
+  if (dataISO < hoje) return "Essa data já passou.";
+  if (dataISO === hoje) {
+    const janela = config?.reserva_modo === "horario" ? janelaDoDiaDaSemana(config.reserva_horarios, hoje) : null;
+    const terminou = janela && minutosDoDia(janela.fim) <= agora.hora * 60 + agora.minuto;
+    if (terminou || passouDoCutoff(config?.reserva_cutoff_horario ?? null, agora.hora, agora.minuto)) return HOJE_JA_ENCERROU;
+  }
+  if (estaBloqueada(dataISO, config?.reserva_datas_bloqueadas) || diaFechado(config, dataISO)) {
+    return `Não estamos aceitando reservas pra ${nomeDoDia(dataISO)}.`;
+  }
+  return null;
 }
 
 /** O dia não passou, não está bloqueado/fechado e, se for hoje, ainda dá tempo de reservar. */
 export function dataAindaAceitaReserva(config: any, dataISO: string, periodo?: string | null): boolean {
+  if (problemaComAData(config, dataISO)) return false;
   const agora = agoraEmSaoPaulo();
-  const hoje = paraISO(agora);
-  if (dataISO < hoje) return false;
-  if (estaBloqueada(dataISO, config?.reserva_datas_bloqueadas) || diaFechadoNoModoPeriodo(config, dataISO)) return false;
-  if (dataISO > hoje) return true;
-  if (passouDoCutoff(config?.reserva_cutoff_horario ?? null, agora.hora, agora.minuto)) return false;
+  if (dataISO > paraISO(agora)) return true;
   if (periodo === "almoco") return agora.hora < 14;
   if (periodo && /^\d{2}:\d{2}$/.test(periodo)) return minutosDoDia(periodo) > agora.hora * 60 + agora.minuto;
   return agora.hora < 20;
 }
 
-async function finalizarReserva(
-  admin: Admin,
-  conta: Conta,
-  idDoCliente: string,
-  dados: any
-): Promise<{ lotado: boolean; config: any }> {
+/** Devolve true quando não coube: as últimas vagas foram embora enquanto a pessoa respondia. */
+async function finalizarReserva({ admin, conta, idDoCliente, dados }: Andamento): Promise<boolean> {
   const resultado = await prepararConfirmacaoDeReserva(admin, conta.id, {
     nome: dados.nome ?? null,
     username: dados.username ?? null,
@@ -1185,7 +1162,7 @@ async function finalizarReserva(
     await sincronizarComPlanilha(admin, resultado.config, resultado.reservaId, dados);
   }
   if (resultado.ok) await encerrarEspera(admin, conta.id, idDoCliente, dados.data_reserva, "atendida");
-  return { lotado: Boolean(resultado.lotado), config: resultado.config };
+  return Boolean(resultado.lotado);
 }
 
 /**
@@ -1409,7 +1386,7 @@ export async function buscarConfig(admin: Admin, accountId: string) {
   const resultado = await admin
     .from("chatbot_account_settings")
     .select(
-      "reserva_habilitada, reserva_pausa_ativa, reserva_pausa_mensagem, reserva_regras_texto, reserva_mensagem_limite_maximo, reserva_limite_maximo, reserva_limite_maximo_jantar, reserva_cutoff_horario, google_sheet_id, reserva_msg_inicial, reserva_msg_pergunta_data, reserva_msg_pergunta_periodo, reserva_msg_pergunta_pessoas, reserva_msg_pergunta_whatsapp, reserva_msg_confirmada, reserva_msg_recusada, reserva_datas_bloqueadas, reserva_modo, reserva_horarios, reserva_periodo_almoco_habilitado, reserva_periodo_jantar_habilitado, reserva_dias_fechados, reserva_recuperacao_habilitada, reserva_lista_espera_habilitada"
+      "chatbot_direct_habilitado, palavra_chave_reserva, palavra_chave_alterar_reserva, alteracao_cutoff_horario, reserva_habilitada, reserva_pausa_ativa, reserva_pausa_mensagem, reserva_regras_texto, reserva_mensagem_limite_maximo, reserva_limite_maximo, reserva_limite_maximo_jantar, reserva_cutoff_horario, google_sheet_id, reserva_msg_inicial, reserva_msg_pergunta_data, reserva_msg_pergunta_periodo, reserva_msg_pergunta_pessoas, reserva_msg_pergunta_whatsapp, reserva_msg_confirmada, reserva_msg_recusada, reserva_datas_bloqueadas, reserva_modo, reserva_horarios, reserva_periodo_almoco_habilitado, reserva_periodo_jantar_habilitado, reserva_dias_fechados, reserva_recuperacao_habilitada, reserva_lista_espera_habilitada"
     )
     .eq("account_id", accountId)
     .maybeSingle();
@@ -1424,45 +1401,11 @@ export async function buscarConfig(admin: Admin, accountId: string) {
   return resultado;
 }
 
-async function atualizarEtapa(admin: Admin, conversaId: string, etapa: string, dados: any) {
-  await admin
-    .from("chatbot_conversations")
-    .update({ etapa_atual: etapa, dados_coletados: dados, atualizado_em: new Date().toISOString() })
-    .eq("id", conversaId);
-}
-
 async function encerrarConversa(admin: Admin, conversaId: string) {
   await admin.from("chatbot_conversations").delete().eq("id", conversaId);
 }
 
-// --- Interpretação de respostas (aceita clique no botão OU texto digitado, sempre) ---
-
-function interpretarData(
-  payload: string | undefined,
-  texto: string | undefined,
-  hojeFechado: boolean
-): "hoje" | "amanha" | "outro" | "invalido" {
-  if (payload === RESERVA_DATA_HOJE) return hojeFechado ? "invalido" : "hoje";
-  if (payload === RESERVA_DATA_AMANHA) return "amanha";
-  if (payload === RESERVA_DATA_OUTRO) return "outro";
-
-  const t = texto ? normalizar(texto) : "";
-  if (!t) return "invalido";
-  if (!hojeFechado && t.includes("hoje")) return "hoje";
-  if (t.includes("amanha")) return "amanha";
-  if (t.includes("outro")) return "outro";
-  return "invalido";
-}
-
-function interpretarPeriodo(payload: string | undefined, texto: string | undefined): "almoco" | "jantar" | null {
-  if (payload === RESERVA_PERIODO_ALMOCO) return "almoco";
-  if (payload === RESERVA_PERIODO_JANTAR) return "jantar";
-
-  const t = texto ? normalizar(texto) : "";
-  if (t.includes("almoc")) return "almoco";
-  if (t.includes("jant")) return "jantar";
-  return null;
-}
+// --- Interpretação de respostas (o que é dito em texto livre fica em entenderReserva.ts) ---
 
 /**
  * Quais períodos essa conta realmente oferece — pedido do Victor (01/12/2026): lugar que só abre
@@ -1487,19 +1430,15 @@ export function periodosHabilitadosDaConta(
   return [...(almoco ? (["almoco"] as const) : []), ...(jantar ? (["jantar"] as const) : [])];
 }
 
-function interpretarQuantidade(texto: string | undefined): number | null {
-  if (!texto) return null;
-  const match = texto.match(/\d+/);
-  if (!match) return null;
-  const numero = parseInt(match[0], 10);
-  return Number.isFinite(numero) && numero > 0 ? numero : null;
-}
+/** Desistência digitada em qualquer etapa. "Não quero cancelar" não é uma. */
+const DESISTE = new RegExp(
+  "^(?:cancel(?:a|ar|e)|desmarc(?:a|ar)|desist(?:ir|o|i)|parar|encerrar|sair)\\b|" +
+    "^(?:(?:nao,|oi|ola|eu|quero|queria|gostaria de|preciso|vou|pode|por favor|por gentileza)\\W+)+(?:cancelar|desmarcar|desistir)\\b|" +
+    "^(?:nao (?:quero|vou|vamos|precisa) mais|deixa pra la|mudei de ideia)\\W*$"
+);
 
-/** Reconhece um pedido de desistência do fluxo de reserva, digitado livremente em qualquer etapa. */
 function ehPedidoDeCancelamento(texto: string | undefined): boolean {
-  const t = texto ? normalizar(texto.trim()) : "";
-  if (!t) return false;
-  return /^(cancelar|cancela|desistir|desisto|parar|encerrar|sair)\b/.test(t);
+  return DESISTE.test(normalizar((texto ?? "").trim()));
 }
 
 function interpretarSimNao(payload: string | undefined, texto: string | undefined): boolean | null {
@@ -1508,7 +1447,9 @@ function interpretarSimNao(payload: string | undefined, texto: string | undefine
 
   const t = texto ? normalizar(texto) : "";
   if (!t) return null;
-  if (/^(sim|s|confirmo|confirmar|pode|isso|ok)\b/.test(t)) return true;
+  // "Pode ser mais cedo?" e "isso não" não são um sim.
+  if (/^(?:s+i*m*|ok|confirm\w*|pode (?:sim|confirmar|reservar|marcar|fechar))\b|^pode(?: ser)?\W*$|^(?:👍|👌|✅)/.test(t)) return true;
+  if (/^(?:(?:e )?(?:isso|essa?)|exato|cert[oa]|certinho|correto|claro|perfeito|beleza|fechado|combinado)\b(?!.*\bnao\b)/.test(t)) return true;
   if (/^(nao|n|cancela|cancelar)\b/.test(t)) return false;
   return null;
 }
@@ -1564,27 +1505,6 @@ function formatarDataHoraBR(data: Date): string {
     dateStyle: "short",
     timeStyle: "short",
   }).format(data);
-}
-
-function parseDataLivre(texto: string, hojeSP: DataSimples): DataSimples | null {
-  const match = texto.match(/(\d{1,2})[\/\-.](\d{1,2})(?:[\/\-.](\d{2,4}))?/);
-  if (!match) return null;
-
-  const dia = parseInt(match[1], 10);
-  const mes = parseInt(match[2], 10);
-  if (dia < 1 || dia > 31 || mes < 1 || mes > 12) return null;
-
-  let ano = hojeSP.ano;
-  if (match[3]) {
-    ano = parseInt(match[3], 10);
-    if (match[3].length === 2) ano += 2000;
-  } else {
-    const candidata = new Date(Date.UTC(ano, mes - 1, dia));
-    const hoje = new Date(Date.UTC(hojeSP.ano, hojeSP.mes - 1, hojeSP.dia));
-    if (candidata < hoje) ano += 1;
-  }
-
-  return { ano, mes, dia };
 }
 
 // --- Datas bloqueadas (feriados, dias fechados etc.), cadastradas por conta em texto livre ---

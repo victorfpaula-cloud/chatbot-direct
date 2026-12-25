@@ -22,6 +22,8 @@ const INSTRUCOES =
   "Para melhorar a base de conhecimento, veja listar_atendimentos e procure respostas do tipo 'não tenho essa informação'. " +
   "O bot divide sozinho respostas longas. Ele ouve áudio (vira texto e pode até abrir uma reserva), olha foto e agradece marcação em story " +
   "(midia_direct_habilitada); vídeo, figurinha e post compartilhado ficam sem resposta. Mensagem que falha é tentada de novo sozinha (ver_mensagens_na_fila). " +
+  "Na reserva pelo Direct o bot entende dia, período ou horário, pessoas e WhatsApp escritos de uma vez, em qualquer ordem, repete o que anotou e confere data a mais de 30 dias. " +
+  "Reserva já feita: pelo Direct a pessoa só muda o número de pessoas (escrevendo 'alterar reserva'); cancelar ou mudar o dia é com a equipe, e o bot explica isso sabendo qual é a reserva dela. " +
   "Reserva pelo Direct e pelo link nunca passa da lotação. Dia lotado: o bot oferece lista de espera (ver_lista_espera, reserva_lista_espera_habilitada) e, " +
   "quando abre lugar, chama a pessoa no Direct; se já passou de 24h da última mensagem dela, o status vira 'equipe' e alguém precisa chamar no WhatsApp. " +
   "Quem para no meio da reserva recebe um lembrete só (reserva_recuperacao_habilitada; resultado em ver_reservas_recuperadas).";
@@ -42,7 +44,7 @@ async function tratar(msg: any, chave: Chave) {
       return { jsonrpc: "2.0", id, result: {
         protocolVersion: VERSOES.includes(pedida) ? pedida : VERSOES[0],
         capabilities: { tools: { listChanged: false } },
-        serverInfo: { name: "chatbot-direct", version: "1.3.0" },
+        serverInfo: { name: "chatbot-direct", version: "1.4.0" },
         instructions: INSTRUCOES,
       } };
     }

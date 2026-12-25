@@ -4,7 +4,7 @@ import { gerarRespostaComGemini, detectarReclamacao, type TrocaAnterior } from "
 import { enviarEmailDeReclamacao } from "@/lib/email";
 import { montarAvisoDeFechadoAgora, montarInstrucaoDeDiasFechados } from "@/lib/diasFechadosGemini";
 import { agoraFormatadoEmSaoPaulo } from "@/lib/datas";
-import { processarMensagemDeReserva } from "@/lib/reservas";
+import { proximaReservaDoCliente, processarMensagemDeReserva, resumoCurto } from "@/lib/reservas";
 import { processarMensagemDeLead } from "@/lib/leads";
 import { agruparMensagensRapidas } from "@/lib/debounce";
 import type { TipoRespostaAtendimento } from "@/lib/atendimentos";
@@ -246,6 +246,18 @@ export async function decidirEResponder(
   return { tipoResposta, respostaResumo, erroOcorrido };
 }
 
+/** Sem isso o Gemini respondia "fora do meu conhecimento" pra quem falava da própria reserva, e podia dar uma por cancelada. */
+function montarInstrucaoSobreReservaFeita(reserva: any, palavraDeReserva: string): string {
+  const situacao = reserva
+    ? `Este cliente TEM uma reserva confirmada aqui: ${resumoCurto(reserva)}. Só fale dela se ele tocar no assunto.`
+    : "Não encontramos reserva confirmada deste cliente por aqui. Se ele disser que já tem, pode ter sido feita de outro jeito ou por outra pessoa: não diga que ela não existe, peça para confirmar com a equipe.";
+  return (
+    `${situacao} Você NÃO consegue cancelar, mudar o dia ou o horário, nem avisar a equipe: NUNCA diga que cancelou, mudou, anotou ou avisou alguém. ` +
+    "Se ele quiser cancelar, mudar o dia ou avisar de atraso, passe o telefone ou WhatsApp da casa que estiver nas informações do negócio e peça para falar com a equipe. " +
+    `Para mudar só o número de pessoas, ele pode escrever "alterar ${palavraDeReserva}" aqui mesmo. Isso NÃO é assunto fora do seu conhecimento.`
+  );
+}
+
 const INICIO_DA_FOTO = "[O cliente mandou uma foto. Descrição automática do que aparece:";
 const INSTRUCAO_SOBRE_FOTO =
   "A mensagem do cliente traz a descrição automática de uma foto que ele mandou. Responda ao que ele provavelmente quer com ela, sem dizer que recebeu uma descrição. Se não der para saber, pergunte de forma curta e simpática como pode ajudar. NUNCA confirme pagamento, pedido ou reserva a partir de uma foto ou comprovante: agradeça e diga que a equipe vai conferir. Não afirme que o produto da foto é da casa se as informações do negócio não confirmarem.";
@@ -437,11 +449,19 @@ export async function responderComGemini(
     console.error("Falha ao montar calendário de fechamentos:", e);
   }
 
+  const [historico, reservaDoCliente] = await Promise.all([
+    buscarHistoricoRecente(admin, conta.id, idDoCliente),
+    instrucaoSobreReserva ? proximaReservaDoCliente(admin, conta.id, idDoCliente) : null,
+  ]);
+  const instrucaoSobreReservaFeita =
+    instrucaoSobreReserva && montarInstrucaoSobreReservaFeita(reservaDoCliente, primeiraVariacaoDaPalavraChaveDeReserva!);
+
   const promptDoSistema = [
     promptBaseDoSistema,
     instrucaoSobreHorario,
     instrucaoSobreDiasFechados,
     instrucaoSobreReserva,
+    instrucaoSobreReservaFeita,
     instrucaoSobreContinuidade,
     instrucaoSobreLinks,
     textoDaMensagem.includes(INICIO_DA_FOTO) ? INSTRUCAO_SOBRE_FOTO : null,
@@ -450,7 +470,6 @@ export async function responderComGemini(
     .filter(Boolean)
     .join("\n\n");
 
-  const historico = await buscarHistoricoRecente(admin, conta.id, idDoCliente);
   const respostaGerada = await gerarRespostaComGemini(promptDoSistema, textoDaMensagem, historico);
 
   if (!respostaGerada) {

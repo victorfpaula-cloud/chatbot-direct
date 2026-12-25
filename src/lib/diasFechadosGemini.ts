@@ -1,6 +1,5 @@
+import { diaDaSemanaDe, NOMES_DOS_DIAS, somarDiasISO } from "@/lib/datas";
 import { parseDatasBloqueadas, type JanelaHorarioDoDia } from "@/lib/reservas";
-
-const NOMES = ["domingo", "segunda-feira", "terça-feira", "quarta-feira", "quinta-feira", "sexta-feira", "sábado"];
 
 type Config = {
   reserva_habilitada?: boolean | null;
@@ -15,17 +14,9 @@ function hojeISO(agora: Date): string {
   return p; // AAAA-MM-DD
 }
 
-function diaDaSemana(iso: string): number {
-  return new Date(`${iso}T00:00:00Z`).getUTCDay();
-}
-
-function diaSeguinte(iso: string): string {
-  return new Date(Date.parse(`${iso}T00:00:00Z`) + 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
-}
-
 function br(iso: string): string {
   const [a, m, d] = iso.split("-");
-  return `${d}/${m}/${a} (${NOMES[diaDaSemana(iso)]})`;
+  return `${d}/${m}/${a} (${NOMES_DOS_DIAS[diaDaSemanaDe(iso)]})`;
 }
 
 /**
@@ -63,7 +54,7 @@ export function montarInstrucaoDeDiasFechados(config: Config | null | undefined,
   if (semana.length === 0 && datas.length === 0) return "";
 
   const linhas = ["CALENDÁRIO OFICIAL DE FECHAMENTOS (tem prioridade sobre a base de conhecimento; em caso de conflito, siga este, inclusive se a base disser 'todos os dias' ou 'inclusive feriados'):"];
-  if (semana.length) linhas.push(`- Fechado SEMPRE em: ${semana.map((d) => NOMES[d]).join(", ")}.`);
+  if (semana.length) linhas.push(`- Fechado SEMPRE em: ${semana.map((d) => NOMES_DOS_DIAS[d]).join(", ")}.`);
   if (datas.length) linhas.push(`- Fechado nas datas: ${datas.map(br).join("; ")}.`);
   linhas.push(`Se a pessoa perguntar de um desses dias (ou de hoje/amanhã caindo nele), diga claramente que não abrimos nesse dia${usaReserva ? " e não aceitamos reserva" : ""}. Nunca diga que está aberto num dia desta lista.`);
   return linhas.join("\n");
@@ -77,15 +68,15 @@ export function montarInstrucaoDeDiasFechados(config: Config | null | undefined,
 export function montarAvisoDeFechadoAgora(config: Config | null | undefined, agora: Date): string {
   if (!config) return "";
   const { semana, datas } = fechamentosDaConta(config);
-  const fechado = (iso: string) => datas.has(iso) || semana.includes(diaDaSemana(iso));
+  const fechado = (iso: string) => datas.has(iso) || semana.includes(diaDaSemanaDe(iso));
 
   const hoje = hojeISO(agora);
-  const amanha = diaSeguinte(hoje);
+  const amanha = somarDiasISO(hoje, 1);
   if (!fechado(hoje) && !fechado(amanha)) return "";
 
   // Conta marcada como fechada todos os dias da semana: sem data pra prometer.
-  let volta: string | null = fechado(hoje) ? amanha : diaSeguinte(amanha);
-  for (let i = 0; volta && fechado(volta); i++) volta = i < 60 ? diaSeguinte(volta) : null;
+  let volta: string | null = fechado(hoje) ? amanha : somarDiasISO(amanha, 1);
+  for (let i = 0; volta && fechado(volta); i++) volta = i < 60 ? somarDiasISO(volta, 1) : null;
   const sobreAVolta = volta ? ` O próximo dia sem fechamento marcado é ${br(volta)}: confira na base o horário desse dia antes de informar.` : "";
 
   if (!fechado(hoje)) {

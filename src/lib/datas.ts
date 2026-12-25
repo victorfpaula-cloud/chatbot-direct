@@ -13,6 +13,18 @@ export function somarDiasISO(dataISO: string, dias: number): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "UTC" }).format(data);
 }
 
+/** Índice = dia da semana do JavaScript (0 = domingo). */
+export const NOMES_DOS_DIAS = ["domingo", "segunda-feira", "terça-feira", "quarta-feira", "quinta-feira", "sexta-feira", "sábado"];
+
+export function diaDaSemanaDe(dataISO: string): number {
+  return new Date(`${dataISO}T00:00:00Z`).getUTCDay();
+}
+
+/** "sábado, 26/12" */
+export function nomeDoDia(dataISO: string): string {
+  return `${NOMES_DOS_DIAS[diaDaSemanaDe(dataISO)]}, ${dataISO.slice(8, 10)}/${dataISO.slice(5, 7)}`;
+}
+
 // "Agora", formatado em DD/MM/AAAA HH:MM de São Paulo — usado no aviso por e-mail de reclamação
 // (ver enviarEmailDeReclamacao, em email.ts). Mesmo formato já usado na tela de Atendimentos.
 export function agoraFormatadoEmSaoPaulo(): string {
