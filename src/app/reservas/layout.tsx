@@ -1,6 +1,5 @@
 import type { Metadata } from "next";
 import { headers } from "next/headers";
-import { Outfit } from "next/font/google";
 import { SplashReservas } from "./SplashReservas";
 import { IndicadorDeCarregamento } from "./IndicadorDeCarregamento";
 import { BannerInstalarApp } from "./BannerInstalarApp";
@@ -9,10 +8,7 @@ import { NeveDeNatal } from "./NeveDeNatal";
 import { CABECALHO_DE_CONTA_PAUSADA, CABECALHO_DE_VIDEO } from "@/lib/aberturaDoApp";
 import { exigirContaAtiva } from "@/lib/contaDaEquipe";
 import { navegadorMostraVidro } from "@/lib/vidro";
-
-// Só a área de reservas (o "painel de funcionário") ganha essa fonte por enquanto — o painel
-// administrativo (/contas) continua com a fonte de sempre até o mesmo redesign chegar lá.
-const outfit = Outfit({ subsets: ["latin"], weight: ["400", "500", "600", "700", "800"], display: "swap" });
+import { outfit } from "./fonte";
 
 // Só essa área (onde o funcionário vive — ele não acessa mais nada além de /reservas) ganha um
 // ícone e um manifest próprios, pra quando alguém adicionar essa tela à tela de início do

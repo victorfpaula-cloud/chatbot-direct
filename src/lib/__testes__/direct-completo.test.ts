@@ -5,7 +5,9 @@ const enviadas: string[] = [];
 let banco: Record<string, any[]>;
 let gemini: (corpo: any) => string | null;
 let clienteFalso: any;
+let autor: any;
 
+vi.mock("@/lib/reservasAutor", () => ({ resolverAutorDaAcao: async () => autor }));
 vi.mock("@/lib/supabase/admin", () => ({ criarClienteAdmin: () => clienteFalso }));
 vi.mock("@/lib/metaMessaging", async () => {
   const { anotarResposta } = await import("@/lib/respostasEnviadas");
@@ -26,6 +28,10 @@ vi.mock("@/lib/webPush", () => ({ notificarVagaNaListaDeEspera: (...a: any[]) =>
 vi.mock("@/lib/email", () => ({ enviarEmailDeReclamacao: vi.fn() }));
 vi.mock("@/lib/googleSheets", () => ({ adicionarLinhaNaPlanilha: vi.fn(async () => true) }));
 
+import { NextRequest } from "next/server";
+import { POST as rotaDeIncluir } from "@/app/api/reservas/nova/route";
+import { notificarNovaReserva } from "@/lib/notificacoesAdmin";
+import { oQueFaltaNaReserva } from "@/lib/novaReserva";
 import { cabeNoLimite } from "@/lib/reservas";
 import { processarEventoDeMensagem, reprocessarEventosPendentes } from "@/lib/processarDirect";
 import { avisarListaDeEspera, lembrarReservasParadas } from "@/lib/tarefasDeReserva";
@@ -88,10 +94,12 @@ function criarBanco() {
       if (nome === "chatbot_marcar_assinatura_processada") data = true;
       if (nome === "chatbot_confirmar_reserva") {
         const ja = banco.chatbot_reservations.filter((r) => r.data_reserva === p.p_data && (p.p_dia_inteiro || r.periodo === p.p_periodo)).reduce((n, r) => n + r.quantidade_pessoas, 0);
-        if (p.p_limite != null && !cabeNoLimite(ja, p.p_pessoas, p.p_limite)) data = { situacao: "lotado", reserva_id: null, ja_reservado: ja };
+        const repetida = banco.chatbot_reservations.find((r) => r.instagram_scoped_id === p.p_scoped_id && r.data_reserva === p.p_data && r.periodo === p.p_periodo && r.quantidade_pessoas === p.p_pessoas);
+        if (repetida) data = { situacao: "repetida", reserva_id: repetida.id, ja_reservado: 0 };
+        else if (p.p_limite != null && !cabeNoLimite(ja, p.p_pessoas, p.p_limite)) data = { situacao: "lotado", reserva_id: null, ja_reservado: ja };
         else {
           const id = `r${++seq}`;
-          banco.chatbot_reservations.push({ id, account_id: p.p_account_id, data_reserva: p.p_data, periodo: p.p_periodo, quantidade_pessoas: p.p_pessoas, instagram_scoped_id: p.p_scoped_id, whatsapp: p.p_whatsapp, confirmado_em: new Date().toISOString() });
+          banco.chatbot_reservations.push({ id, account_id: p.p_account_id, data_reserva: p.p_data, periodo: p.p_periodo, quantidade_pessoas: p.p_pessoas, instagram_scoped_id: p.p_scoped_id, cliente_nome: p.p_nome, whatsapp: p.p_whatsapp, confirmado_em: new Date().toISOString() });
           data = { situacao: "ok", reserva_id: id, ja_reservado: ja };
         }
       }
@@ -542,5 +550,92 @@ describe("lista de espera e reserva parada", () => {
     expect(interpretarRespostaDaEspera("Sim!")).toBe(true);
     expect(interpretarRespostaDaEspera("não obrigada")).toBe(false);
     expect(interpretarRespostaDaEspera("pode ser amanhã?")).toBeNull();
+  });
+});
+
+describe("reserva incluída pela equipe", () => {
+  const CASA = "11111111-1111-4111-8111-111111111111", OUTRA = "22222222-2222-4222-8222-222222222222";
+  const PEDIDO = { data: "2026-12-26", periodo: "jantar", pessoas: 4, nome: "Maria Teste", whatsapp: "" };
+  const incluir = async (mudancas: any = {}) => {
+    const r = await rotaDeIncluir(new NextRequest("https://x.test/api/reservas/nova", { method: "POST", body: JSON.stringify({ ...PEDIDO, ...mudancas }) }));
+    return { status: r.status, ...(await r.json()) };
+  };
+  const configurar = (mudancas: any) => Object.assign(banco.chatbot_account_settings[0], mudancas);
+  beforeEach(() => {
+    autor = { tipo: "funcionario", autor: "caixa", contaId: CASA };
+    configurar({ account_id: CASA });
+    banco.chatbot_reservas_log = [];
+    vi.mocked(notificarNovaReserva).mockClear();
+  });
+
+  it("grava, conta na lotação, avisa a equipe e fica no log, sem mandar nada no Direct", async () => {
+    expect(await incluir({ whatsapp: "(17) 99999-0000" })).toEqual({ status: 200, ok: true, resumo: "sábado, 26/12, jantar, 4 pessoas" });
+    expect(banco.chatbot_reservations).toMatchObject([{ account_id: CASA, cliente_nome: "Maria Teste", quantidade_pessoas: 4, data_reserva: "2026-12-26", periodo: "jantar", whatsapp: "(17) 99999-0000" }]);
+    expect(banco.chatbot_reservations[0].instagram_scoped_id).toMatch(/^manual:[0-9a-f-]{36}$/);
+    expect(banco.chatbot_reservas_log).toMatchObject([{ account_id: CASA, autor: "caixa", acao: "criado", cliente_nome: "Maria Teste", detalhe: "Reserva incluída — sábado, 26/12, jantar, 4 pessoas" }]);
+    expect(notificarNovaReserva).toHaveBeenCalledOnce();
+    expect(enviadas).toEqual([]);
+    // Entrou na conta: com limite de 10 no jantar, mais 8 não cabem.
+    expect((await incluir({ pessoas: 8, nome: "Outra" })).avisos).toEqual(["Passa da lotação: com essa reserva seriam 12 pessoas, e o limite é 10."]);
+  });
+  it("lotado: avisa primeiro e só grava se a equipe confirmar o que viu", async () => {
+    await incluir({ pessoas: 9 });
+    const aviso = await incluir({ nome: "João" });
+    expect(aviso).toEqual({ status: 200, ok: false, avisos: ["Passa da lotação: com essa reserva seriam 13 pessoas, e o limite é 10."] });
+    expect(banco.chatbot_reservations).toHaveLength(1);
+    expect((await incluir({ nome: "João", avisosVistos: ["outra coisa"] })).ok).toBe(false);
+    expect((await incluir({ nome: "João", avisosVistos: aviso.avisos })).ok).toBe(true);
+    expect(banco.chatbot_reservations).toHaveLength(2);
+    expect(banco.chatbot_reservas_log[1].detalhe).toMatch(/\(mesmo com o aviso: Passa da lotação/);
+  });
+  it("dia fechado, data bloqueada e fora do horário avisam, mas não barram", async () => {
+    configurar({ reserva_dias_fechados: [6], reserva_datas_bloqueadas: "31/12/2026" });
+    expect((await incluir()).avisos).toEqual(["Esse dia (sábado, 26/12) está marcado como fechado."]);
+    expect((await incluir({ data: "2026-12-31" })).avisos).toEqual(["Esse dia (quinta-feira, 31/12) está marcado como fechado."]);
+    configurar({ reserva_modo: "horario", reserva_datas_bloqueadas: null, reserva_horarios: [{ dia: 6, ativo: true, inicio: "16:00", fim: "22:00" }] });
+    const cedo = await incluir({ periodo: "12:30" });
+    expect(cedo.avisos).toEqual(["Nesse dia as reservas são das 16:00 às 22:00."]);
+    expect((await incluir({ periodo: "12:30", avisosVistos: cedo.avisos })).resumo).toBe("sábado, 26/12, 12:30, 4 pessoas");
+    expect((await incluir({ periodo: "20:00" })).ok).toBe(true);
+  });
+  it("salvar duas vezes o mesmo formulário não duplica", async () => {
+    const chave = "33333333-3333-4333-8333-333333333333";
+    expect((await incluir({ chave })).ok).toBe(true);
+    expect((await incluir({ chave })).ok).toBe(true);
+    expect(banco.chatbot_reservations).toHaveLength(1);
+    expect(banco.chatbot_reservas_log).toHaveLength(1);
+  });
+  it("a equipe só inclui na própria casa; o administrador precisa dizer qual", async () => {
+    await incluir({ conta: OUTRA });
+    expect(banco.chatbot_reservations.map((r) => r.account_id)).toEqual([CASA]);
+    autor = { tipo: "admin", autor: "admin@exemplo.test" };
+    expect(await incluir()).toMatchObject({ status: 400, ok: false });
+    expect(await incluir({ conta: "todas" })).toMatchObject({ status: 400, ok: false });
+    expect((await incluir({ conta: CASA, nome: "Do painel" })).ok).toBe(true);
+    autor = null;
+    expect(await incluir()).toMatchObject({ status: 401, ok: false });
+    expect(banco.chatbot_reservations).toHaveLength(2);
+  });
+  it("banco fora do ar nunca vira 'reserva anotada'", async () => {
+    const rpc = clienteFalso.rpc;
+    clienteFalso.rpc = (nome: string, p: any) =>
+      nome === "chatbot_confirmar_reserva" ? { maybeSingle: async () => ({ data: null, error: { message: "fora" } }) } : rpc(nome, p);
+    expect(await incluir()).toMatchObject({ ok: false, mensagem: "Não deu pra salvar agora. Tente de novo." });
+    expect(banco.chatbot_reservas_log).toEqual([]);
+  });
+  it("diz o que falta, um campo por vez", () => {
+    const regras = { hoje: "2026-12-23", porHorario: false, periodos: ["almoco", "jantar"] };
+    const falta = (mudancas: any, r: any = regras) => oQueFaltaNaReserva({ ...PEDIDO, ...mudancas }, r);
+    expect(falta({})).toBeNull();
+    expect(falta({ data: "" })).toBe("Escolha o dia.");
+    expect(falta({ data: "2026-12-22" })).toBe("Esse dia já passou.");
+    expect(falta({ data: "2028-01-01" })).toBe("Confira o ano da reserva.");
+    expect(falta({ periodo: "" })).toBe("Escolha almoço ou jantar.");
+    expect(falta({ periodo: "almoco" }, { ...regras, periodos: ["jantar"] })).toBe("Escolha almoço ou jantar.");
+    expect(falta({}, { ...regras, porHorario: true })).toBe("Coloque o horário.");
+    for (const pessoas of [0, NaN, 2.5, -1, 501]) expect(falta({ pessoas })).toBe("Coloque quantas pessoas.");
+    expect(falta({ nome: "" })).toBe("Escreva o nome.");
+    expect(falta({ whatsapp: "999" })).toBe("Confira o WhatsApp: faltam números.");
+    expect(falta({ whatsapp: "17 99999-0000" })).toBeNull();
   });
 });

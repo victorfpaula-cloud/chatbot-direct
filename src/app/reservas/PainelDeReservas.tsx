@@ -4,12 +4,14 @@ import { criarClienteAdmin } from "@/lib/supabase/admin";
 import { NOME_DO_COOKIE_DE_SESSAO } from "@/lib/funcionarios-cookie";
 import { exigirContaAtiva, lerFuncionarioDoCarimbo } from "@/lib/contaDaEquipe";
 import { hojeEmSaoPauloISO, somarDiasISO } from "@/lib/datas";
+import { limiteMaximoDoPeriodo, periodosHabilitadosDaConta } from "@/lib/reservas";
 import { BotaoSair } from "@/app/contas/BotaoSair";
 import { SeletorDeConta } from "./SeletorDeConta";
 import { DiaComCarregamentoSobDemanda } from "./DiaComCarregamentoSobDemanda";
 import { HistoricoSobDemanda } from "./HistoricoSobDemanda";
 import { ListaDeEspera } from "./ListaDeEspera";
 import { NotificacoesPush } from "./NotificacoesPush";
+import { NovaReserva } from "./NovaReserva";
 import { FiltrosDropdown } from "./FiltrosDropdown";
 import { buscadorDeFotos } from "./FotoAoVivo";
 import {
@@ -184,7 +186,7 @@ export async function PainelDeReservas({
   let reservas: Reserva[] = [];
   let fotoDe: ((reserva: Reserva) => ReactNode) | null = null;
   const contagemPorDia = new Map<string, number>();
-  let limites: LimitesPorPeriodo = { almoco: null, jantar: null };
+  let configDeReserva: any = null;
   if (contaSelecionada && modoTodasAsContas) {
     // "Todos os restaurantes": mesma forma de consulta de sempre, só que `.in()` em vez de `.eq()`
     // (todas as contas habilitadas de uma vez) e cada linha marcada com o nome da conta dona dela
@@ -257,7 +259,7 @@ export async function PainelDeReservas({
     // abre aquele bloco (ver HistoricoSobDemanda.tsx + /api/reservas/historico).
     const consultaLimite = admin
       .from("chatbot_account_settings")
-      .select("reserva_limite_maximo, reserva_limite_maximo_jantar")
+      .select("reserva_limite_maximo, reserva_limite_maximo_jantar, reserva_modo, reserva_periodo_almoco_habilitado, reserva_periodo_jantar_habilitado")
       .eq("account_id", contaSelecionada.id)
       .maybeSingle();
 
@@ -302,10 +304,7 @@ export async function PainelDeReservas({
         consultaToken,
       ]);
       reservas = data ?? [];
-      limites = {
-        almoco: config?.reserva_limite_maximo ?? null,
-        jantar: config?.reserva_limite_maximo_jantar ?? config?.reserva_limite_maximo ?? null,
-      };
+      configDeReserva = config;
 
       // Só nessa tela: são poucas reservas por dia (3 a 5 em média, umas 20 no máximo).
       fotoDe = buscadorDeFotos(contaComToken);
@@ -338,12 +337,13 @@ export async function PainelDeReservas({
       for (const linha of leve ?? []) {
         contagemPorDia.set(linha.data_reserva, (contagemPorDia.get(linha.data_reserva) ?? 0) + 1);
       }
-      limites = {
-        almoco: config?.reserva_limite_maximo ?? null,
-        jantar: config?.reserva_limite_maximo_jantar ?? config?.reserva_limite_maximo ?? null,
-      };
+      configDeReserva = config;
     }
   }
+  const limites: LimitesPorPeriodo = {
+    almoco: limiteMaximoDoPeriodo(configDeReserva, "almoco") ?? null,
+    jantar: limiteMaximoDoPeriodo(configDeReserva, "jantar") ?? null,
+  };
 
   const porData = new Map<string, Map<string, Reserva[]>>();
   if (modo === "hoje") {
@@ -383,6 +383,8 @@ export async function PainelDeReservas({
   }
 
   const hrefAtualizar = href({});
+  // Em "Todos os restaurantes" não dá pra saber de qual casa é a reserva; em "Antigas" o dia já foi.
+  const podeIncluir = Boolean(contaSelecionada) && !modoTodasAsContas && modo !== "antigas";
   const filtroPersonalizadoAtivo = !ehSomenteHoje || busca.length > 0;
 
   // Lista longa de dias vira acordeão, uma dropdown por data, pra não precisar rolar por tudo
@@ -406,7 +408,8 @@ export async function PainelDeReservas({
     // Menos margem lateral no celular (16px, o mínimo razoável antes de colar na borda) — 24px de
     // cada lado tirava muito espaço útil numa tela de ~390px. Só em telas maiores (tablet/desktop)
     // volta pra 24px, onde sobra espaço de sobra.
-    <main className="relative mx-auto max-w-3xl px-3 py-10 sm:px-6 md:max-w-4xl">
+    // Com o botão "+ Reserva" flutuando, sobra espaço embaixo pra ele não tapar o fim da lista.
+    <main className={`relative mx-auto max-w-3xl px-3 pt-10 sm:px-6 md:max-w-4xl ${podeIncluir ? "pb-28" : "pb-10"}`}>
       {/* Só o Victor (não o funcionário, que não tem acesso a mais nada além de /reservas) volta
           pro painel de contas a partir daqui — trocar entre Hoje/Antigas/Futuras agora é sempre
           pelas abas logo abaixo, então não precisa mais de um link de "Voltar" separado pra isso. */}
@@ -785,6 +788,16 @@ export async function PainelDeReservas({
           /api/reservas/historico), não existe uma soma combinada de todos os restaurantes. */}
       {contaSelecionada && modo === "hoje" && !modoTodasAsContas && (
         <HistoricoSobDemanda contaId={ehFuncionario ? null : contaSelecionada.id} />
+      )}
+
+      {contaSelecionada && podeIncluir && (
+        <NovaReserva
+          contaId={ehFuncionario ? null : contaSelecionada.id}
+          porHorario={configDeReserva?.reserva_modo === "horario"}
+          periodos={periodosHabilitadosDaConta(configDeReserva)}
+          comecaHoje={modo === "hoje"}
+          hrefAtualizar={hrefAtualizar}
+        />
       )}
     </main>
   );

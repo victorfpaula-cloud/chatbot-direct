@@ -111,6 +111,11 @@ function diaFechado(config: any, dataISO: string): boolean {
   return diaDaSemanaFechado(config?.reserva_dias_fechados, dataISO);
 }
 
+/** Dia da semana fechado ou data bloqueada na configuração. */
+export function casaFechadaNoDia(config: any, dataISO: string): boolean {
+  return estaBloqueada(dataISO, config?.reserva_datas_bloqueadas) || diaFechado(config, dataISO);
+}
+
 /** Entende um horário digitado livre (ex: "20h", "20:00", "20h30", "8:30") — sempre 24h, nunca
  * pede pra especificar manhã/tarde/noite (a janela configurada já deixa isso implícito: ninguém
  * configura janela de reserva de madrugada). `null` se não conseguir reconhecer nada parecido com
@@ -1124,7 +1129,7 @@ function problemaComAData(config: any, dataISO: string): string | null {
     const terminou = janela && minutosDoDia(janela.fim) <= agora.hora * 60 + agora.minuto;
     if (terminou || passouDoCutoff(config?.reserva_cutoff_horario ?? null, agora.hora, agora.minuto)) return HOJE_JA_ENCERROU;
   }
-  if (estaBloqueada(dataISO, config?.reserva_datas_bloqueadas) || diaFechado(config, dataISO)) {
+  if (casaFechadaNoDia(config, dataISO)) {
     return `Não estamos aceitando reservas pra ${nomeDoDia(dataISO)}.`;
   }
   return null;
@@ -1168,13 +1173,13 @@ async function finalizarReserva({ admin, conta, idDoCliente, dados }: Andamento)
 /**
  * Núcleo de "confirmar uma reserva" — checagem de capacidade, gravação em chatbot_reservations,
  * ajuste do total acumulado e os dois avisos (nova reserva / lotação atingida). Compartilhado
- * entre o fluxo do Instagram (`finalizarReserva`, acima) e a reserva externa por link
- * (`src/app/api/r/[slug]/reservar/route.ts`) — de propósito: são as MESMAS regras de
- * horário/capacidade valendo nos dois canais, lidas ao vivo de `chatbot_account_settings` a cada
- * chamada, então uma mudança feita no painel (Instagram) vale automaticamente pro link também, sem
- * nenhuma sincronização manual. Não manda mensagem nenhuma (isso é responsabilidade de quem chama,
- * já que os dois canais avisam o cliente de formas bem diferentes) e não escreve na planilha (ver
- * `sincronizarComPlanilha` — separado de propósito, pra quem chama poder avisar o cliente antes).
+ * entre o fluxo do Instagram (`finalizarReserva`, acima), a reserva externa por link
+ * (`src/app/api/r/[slug]/reservar/route.ts`) e a que a equipe inclui na tela de reservas
+ * (`src/app/api/reservas/nova/route.ts`) — de propósito: são as MESMAS regras de capacidade valendo
+ * em todos, lidas ao vivo de `chatbot_account_settings` a cada chamada, sem nenhuma sincronização
+ * manual. Não manda mensagem nenhuma (isso é responsabilidade de quem chama, já que cada canal avisa
+ * o cliente de um jeito) e não escreve na planilha (ver `sincronizarComPlanilha` — separado de
+ * propósito, pra quem chama poder avisar o cliente antes).
  */
 export async function prepararConfirmacaoDeReserva(
   admin: Admin,
@@ -1188,7 +1193,9 @@ export async function prepararConfirmacaoDeReserva(
     periodo: string | null;
     quantidade_pessoas: number;
     whatsapp: string | null;
-  }
+  },
+  // Só a equipe pode passar da lotação, depois de avisada (/api/reservas/nova). Direct e link, nunca.
+  { acimaDaLotacao = false }: { acimaDaLotacao?: boolean } = {}
 ): Promise<{ ok: boolean; mensagem: string; reservaId?: string; config: any; lotado?: boolean }> {
   const { data: config } = await buscarConfig(admin, accountId);
 
@@ -1221,7 +1228,7 @@ export async function prepararConfirmacaoDeReserva(
     p_data: dados.data_reserva,
     p_periodo: dados.periodo ?? null,
     p_pessoas: dados.quantidade_pessoas,
-    p_limite: modoHorarioLivre || dados.periodo ? limiteMaximo ?? null : null,
+    p_limite: !acimaDaLotacao && (modoHorarioLivre || dados.periodo) ? limiteMaximo ?? null : null,
     p_dia_inteiro: modoHorarioLivre,
     p_scoped_id: dados.instagram_scoped_id ?? null,
     p_nome: dados.nome ?? null,

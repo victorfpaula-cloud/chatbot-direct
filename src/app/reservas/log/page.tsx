@@ -71,8 +71,8 @@ export default async function LogDeReservasPage({
 
       <h1 className="mt-4 text-2xl font-semibold text-neutral-100">Log de alterações</h1>
       <p className="mt-1 text-sm text-neutral-400">
-        Toda edição de quantidade de pessoas e toda exclusão de reserva feitas direto em /reservas
-        — por você ou por um funcionário — ficam registradas aqui. Últimas {LIMITE_DE_LINHAS}.
+        Toda reserva incluída, editada ou excluída direto em /reservas — por você ou por um
+        funcionário — fica registrada aqui. Últimas {LIMITE_DE_LINHAS}.
       </p>
 
       {(todasAsContas ?? []).length > 1 && (

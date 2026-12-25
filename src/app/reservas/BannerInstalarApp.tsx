@@ -58,6 +58,8 @@ export function BannerInstalarApp() {
 
   return (
     <div
+      // O botão "+ Reserva" sobe quando esta barra está na tela (ver NovaReserva.tsx).
+      id="instalar-app"
       className="fixed inset-x-0 bottom-0 z-40 flex items-center gap-3 border-t border-white/10 bg-neutral-900/95 px-4 py-3 backdrop-blur-xl"
       style={{ paddingBottom: "calc(0.75rem + env(safe-area-inset-bottom))" }}
     >
