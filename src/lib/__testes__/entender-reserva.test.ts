@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { entenderPedido, entenderQuantidade, entenderResposta, naoPedeReservaNova, soPedeReserva } from "@/lib/entenderReserva";
+import {
+  corrigirReserva,
+  entenderPedido,
+  entenderQuantidade,
+  entenderResposta,
+  naoPedeReservaNova,
+  pedeMesa,
+  perguntaSeDa,
+  soPedeReserva,
+} from "@/lib/entenderReserva";
 
 const HOJE = "2026-12-14"; // segunda-feira
 const ler = (texto: string, hoje = HOJE) => entenderPedido(texto, hoje);
@@ -87,6 +96,35 @@ describe("quantas pessoas", () => {
   });
   it("na mudança vale o número novo", () => {
     expect(["de 4 pra 6", "de 9 pessoas para 4", "ao invés de 8 pessoas, serão 9", "aumentar pra 6 pessoas", "eram 4, agora são 5", "umas 10 mais ou menos"].map((t) => entenderQuantidade(t, HOJE))).toEqual([6, 4, 9, 6, 5, 10]);
+  });
+});
+
+describe("pede mesa sem escrever a palavra certa", () => {
+  it("reserva escrita errado vira a palavra certa, e só ela", () => {
+    const erradas = ["resevar", "Resrva", "reserve", "rezervar", "recerva", "resrevar", "reserv", "eserva", "reservr", "resevas", "resevando"];
+    expect(erradas.filter((p) => !/^reserva(?:r|s|ndo)?$/.test(corrigirReserva(p)))).toEqual([]);
+    expect(corrigirReserva("Oi, dá pra resevar uma mesa pra amanhã?")).toBe("Oi, dá pra reservar uma mesa pra amanhã?");
+    for (const frase of ["quero reservar", "preservar", "reservei ontem", "resolva isso", "a receita é reversa", "releva"]) {
+      expect(corrigirReserva(frase)).toBe(frase);
+    }
+  });
+  it("pedido de mesa", () => {
+    const pede = [
+      "Queria uma mesa", "Mesa para 6 pessoas", "Boa noite! mesa pra dois", "Uma mesa para hoje, 5 pessoas", "mesa p/ 4", "mesa de 6 lugares hoje à noite",
+      "gostaria de uma mesa pra 6", "tem como separar uma mesa pra sexta?", "vcs conseguem guardar uma mesa?", "me arruma uma mesinha pra dois", "queria uma mesa de canto",
+    ];
+    expect(pede.filter((t) => !pedeMesa(t))).toEqual([]);
+    const naoPede = [
+      "estou na mesa 12", "pode ser na mesa da janela?", "vocês enfeitam a mesa?", "não tem mais nenhuma mesa vaga?", "queria trocar de mesa", "a mesa pra 4 está confirmada?",
+      "mesa para 4 confirmada?", "tem mesa disponível ou qual o tempo de espera?", "quanto fica uma mesa pra 4?", "quero uma mesa de frios", "mesa de doces pra 30 pessoas",
+      "tem mesa de sinuca?", "reservei uma mesa pra 3, consigo aumentar?", "guarda uma mesa que já tô chegando", "queria uma mesa pro meu aniversário", "quero uma sobremesa",
+      "não consigo uma mesa nunca", "queria uma mesa agora",
+    ];
+    expect(naoPede.filter(pedeMesa)).toEqual([]);
+  });
+  it("'é possível?' só se responde depois do dia e das pessoas; pergunta de verdade é outra coisa", () => {
+    expect(["É possível?", "tem como?", "Dá?", "ainda tem vaga?", "vcs conseguem?", "será que tem lugar?", "Pode ser?"].filter((t) => !perguntaSeDa(t))).toEqual([]);
+    expect(["tem estacionamento?", "tem mesa na parte coberta?", "dá pra pagar no pix?", "pode ser sábado?", "tem como levar bolo?", "?", "possível"].filter(perguntaSeDa)).toEqual([]);
   });
 });
 

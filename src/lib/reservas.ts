@@ -6,6 +6,7 @@ import {
 } from "@/lib/metaMessaging";
 import { diaDaSemanaDe, hojeEmSaoPauloISO, nomeDoDia, NOMES_DOS_DIAS, somarDiasISO } from "@/lib/datas";
 import {
+  corrigirReserva,
   ehPergunta,
   entenderPedido,
   entenderQuantidade,
@@ -14,6 +15,8 @@ import {
   falaDePreco,
   naoPedeReservaNova,
   pedeCancelamento,
+  pedeMesa,
+  perguntaSeDa,
   respondeCancelamento,
   soPedeReserva,
   type PedidoEntendido,
@@ -205,7 +208,7 @@ export async function processarMensagemDeReserva(
   mensagem: any,
   { equipeNaConversa = false }: { equipeNaConversa?: boolean } = {}
 ): Promise<boolean> {
-  const textoDaMensagem: string | undefined =
+  let textoDaMensagem: string | undefined =
     typeof mensagem?.text === "string" ? mensagem.text : undefined;
   const payloadDoBotao: string | undefined = mensagem?.quick_reply?.payload;
 
@@ -223,19 +226,6 @@ export async function processarMensagemDeReserva(
 
   if (erroAoBuscarConfig) throw erroAoBuscarConfig;
   if (erroAoBuscarConversa) throw erroAoBuscarConversa;
-
-  // `reserva_habilitada` é o interruptor geral da função (botão "Ativar/Desativar reservas" em
-  // /contas): desligada, a palavra-chave que ficou configurada de antes não abre reserva nenhuma.
-  const bateuPalavraChave = mensagemBateComPalavraChaveDeReserva(config, textoDaMensagem);
-
-  // Intenção de ALTERAR uma reserva já existente (ex: "quero mudar minha reserva pra 9 pessoas") —
-  // precisa bater a palavra-chave de reserva E uma palavra de alteração ao mesmo tempo, senão
-  // "quero fazer uma reserva" (bate só a primeira) seria confundido com isso.
-  const bateuIntencaoDeAlterar =
-    bateuPalavraChave &&
-    variacoes(config?.palavra_chave_alterar_reserva || PALAVRAS_ALTERACAO_PADRAO).some((v) =>
-      normalizar(textoDaMensagem!).includes(v)
-    );
 
   let conversa = conversaEncontrada;
   if (conversa && Date.now() - new Date(conversa.atualizado_em).getTime() > TIMEOUT_CONVERSA_ABANDONADA_MS) {
@@ -269,6 +259,23 @@ export async function processarMensagemDeReserva(
     return responderBotaoSemConversa(admin, conta, idDoCliente, config, payloadDoBotao);
   }
 
+  // Fora de uma reserva, "resevar" vale como "reservar". Com a equipe na conversa, só a palavra exata chama o bot.
+  const semNadaEmAndamento = !conversa && !equipeNaConversa;
+  if (semNadaEmAndamento && textoDaMensagem) textoDaMensagem = corrigirReserva(textoDaMensagem);
+
+  // `reserva_habilitada` é o interruptor geral da função (botão "Ativar/Desativar reservas" em
+  // /contas): desligada, a palavra-chave que ficou configurada de antes não abre reserva nenhuma.
+  const bateuPalavraChave = mensagemBateComPalavraChaveDeReserva(config, textoDaMensagem);
+
+  // Intenção de ALTERAR uma reserva já existente (ex: "quero mudar minha reserva pra 9 pessoas") —
+  // precisa bater a palavra-chave de reserva E uma palavra de alteração ao mesmo tempo, senão
+  // "quero fazer uma reserva" (bate só a primeira) seria confundido com isso.
+  const bateuIntencaoDeAlterar =
+    bateuPalavraChave &&
+    variacoes(config?.palavra_chave_alterar_reserva || PALAVRAS_ALTERACAO_PADRAO).some((v) =>
+      normalizar(textoDaMensagem!).includes(v)
+    );
+
   // No meio de uma reserva nova, "cancelar" é sobre ela (ver encerrarSemReservar).
   if (config?.reserva_habilitada && !ehBotaoDaReserva(payloadDoBotao) && conversa?.fluxo_atual !== "reserva") {
     const pedido = pedeCancelamento(textoDaMensagem);
@@ -296,7 +303,15 @@ export async function processarMensagemDeReserva(
     return true;
   }
 
-  if (bateuPalavraChave && !bateuIntencaoDeAlterar && !(conversa && continuaAReserva(conversa, textoDaMensagem!))) {
+  // "Queria uma mesa pra 4" também é pedido de reserva. Quem já tem uma e quer "uma mesa na janela" fala
+  // dela: responde o Gemini, que recebe os dados da reserva.
+  const pediuMesa =
+    !bateuPalavraChave &&
+    semNadaEmAndamento &&
+    Boolean(config?.reserva_habilitada && textoDaMensagem && pedeMesa(textoDaMensagem)) &&
+    !(await proximaReservaDoCliente(admin, conta.id, idDoCliente));
+
+  if (pediuMesa || (bateuPalavraChave && !bateuIntencaoDeAlterar && !(conversa && continuaAReserva(conversa, textoDaMensagem!)))) {
     if (conversa) await encerrarConversa(admin, conversa.id);
 
     // Quer cancelar, já tem reserva ou vai sem: quem responde é o atendimento normal, que recebe os
@@ -355,7 +370,7 @@ const SOBRE_A_PROPRIA_RESERVA = /\b(?:reserv|confirm|marcad|mesa|lugar|hora|cedo
  */
 export async function duvidaNoMeioDaReserva(admin: Admin, accountId: string, idDoCliente: string, mensagem: any): Promise<string | null> {
   const texto: string | undefined = mensagem?.quick_reply ? undefined : mensagem?.text;
-  if (!texto || !ehPergunta(texto)) return null;
+  if (!texto || !ehPergunta(texto) || perguntaSeDa(texto)) return null;
 
   const { data: conversa } = await admin
     .from("chatbot_conversations")
@@ -385,7 +400,8 @@ export async function duvidaNoMeioDaReserva(admin: Admin, accountId: string, idD
     `O cliente está no MEIO de uma reserva automática por aqui${anotado ? ` (anotado até agora: ${anotado})` : ""}, AINDA NÃO confirmada, e parou para tirar uma dúvida. ` +
     "Logo depois da sua resposta o sistema repete sozinho a pergunta que falta. Responda SÓ a dúvida, de forma curta, sem cumprimentar e sem se despedir. " +
     'Não peça dados da reserva, não mande escrever "reserva", não diga que já está reservado e não prometa mesa, lugar, vaga nem horário: ' +
-    `por aqui o cliente só escolhe o dia, o ${config.reserva_modo === "horario" ? "horário" : "período"} e o número de pessoas.` +
+    `por aqui o cliente só escolhe o dia, o ${config.reserva_modo === "horario" ? "horário" : "período"} e o número de pessoas. ` +
+    "NUNCA diga que o assunto está fora do seu conhecimento: se a resposta não estiver nas informações do negócio, diga em uma frase que isso é com a equipe e passe o telefone ou WhatsApp da casa que estiver nelas." +
     (regras ? `\n\nRegras da reserva nesta casa:\n${regras}` : "")
   );
 }
@@ -965,7 +981,9 @@ async function seguirReserva(
     delete dados.data_reserva_br;
   }
   const problema = dataISO ? problemaComAData(config, dataISO) : null;
+  if (problema) dados.dia_recusado = true;
   if (dataISO && !problema) {
+    delete dados.dia_recusado;
     dados.data_reserva = dataISO;
     dados.data_reserva_br = formatarDataBR(paraDataSimplesDeISO(dataISO));
   }
@@ -1315,7 +1333,7 @@ async function continuarFluxo(r: Andamento, textoDaMensagem: string | undefined,
         return;
       }
       if (vazio) {
-        await dizer(r, [AINDA_FALTA[etapa](config) + SUGESTAO_DE_CANCELAR]);
+        await dizer(r, [(perguntaSeDa(escrito) ? "Já confiro pra você! " : "") + AINDA_FALTA[etapa](config) + SUGESTAO_DE_CANCELAR]);
         return;
       }
       await seguirReserva(r, pedido, { escrito: !botao });
@@ -1402,6 +1420,8 @@ export async function lembrarReservaParada(
   if (!config?.reserva_habilitada || config.reserva_pausa_ativa || config.reserva_recuperacao_habilitada === false) return false;
 
   const dados = conversa.dados_coletados ?? {};
+  // Queria um dia que não dava, e parou aí: "se ainda quiser, eu termino pra você" não ajuda.
+  if (dados.dia_recusado) return false;
   if (dados.data_reserva && !dataAindaAceitaReserva(config, dados.data_reserva, dados.periodo)) return false;
 
   const perguntar = PERGUNTAS[conversa.etapa_atual];

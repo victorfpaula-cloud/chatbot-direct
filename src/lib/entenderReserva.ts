@@ -44,6 +44,18 @@ const SO_PEDE_RESERVA =
 const TELEFONE = /(?<![\d/])(?:\+?55[ -]?)?\(?\d{2}\)?[ .-]{0,3}(?:9[ .-]?)?\d{4}[ .-]?\d{4}(?![\d/])/;
 /** O número antigo, não o novo: "de 4 pra 6", "ao invés de 8 pessoas, serão 9". */
 const NUMERO_ANTIGO = /\bde \d{1,3}(?: pessoas)? (?=(?:para|pra|p) \d)|\b(?:ao inves|em vez|no lugar) de (?:umas |uns )?\d{1,3}(?: pessoas)?|\b(?:era|eram|estava|tava) (?:para |pra )?\d{1,3}(?: pessoas)?/g;
+/** "Mesa de 4 lugares" e "mesa de canto" são a mesa da pessoa; "mesa de frios" e "mesa de sinuca" não. */
+const MESA = "(?:(?:uma|1|duas|2) )?mes(?:a|as|inha)\\b(?! de (?!\\d|dois|duas|tres|quatro|cinco|seis|sete|oito|nove|dez|canto|fora|dentro|casal|familia))";
+/** "Queria uma mesa", "tem como separar uma mesa?", ou a frase que já começa em "mesa para 4". */
+const PEDE_MESA = new RegExp(
+  "\\b(?:quero|queria|queremos|queriamos|(?:gostaria|gostariamos|preciso|precisamos|precisava)(?: de)?|consigo|consegue|conseguem|conseguimos|" +
+    "conseguir|pegar|ver|reservem|marque|garante|garantir|(?:separ|guard|marc|agend|arrum|arranj)(?:a|ar|e|em|arem))" +
+    `(?: (?:pra|para|p) (?:mim|nos|(?:a )?gente))? ${MESA}|` +
+    `^(?:(?:oi+|ola|bom dia|boa (?:tarde|noite)|tudo bem|seria|por favor)\\W+)*${MESA} (?:para|pra|p|pro|de|com)\\b` +
+    ".*(?:\\d|\\b(?:dois|duas|tres|quatro|cinco|seis|sete|oito|nove|dez|casal|hoje|amanha|segunda|terca|quarta|quinta|sexta|sabado|domingo|almoco|jantar|noite)\\b)"
+);
+/** Quem já está a caminho, pergunta da fila, fala da mesa que já tem ou do aniversário (que tem resposta própria). */
+const MESA_DE_OUTRO_JEITO = /\b(?:agora|chegando|a caminho|fila|espera|confirmad|marcad|garantid|aniver|niver)/;
 const NAO_E_PEDIDO =
   /\bnao (?:vou|vamos|consigo|conseguimos|posso|podemos|quero|queremos|da|dara)\b|\b(?:necessari[oa]|obrigatori[oa])\b|\bprecisa(?:r|mos)?(?: de)?(?: fazer)?(?: uma)? reserv\w*[^.!;]*\?/;
 
@@ -327,6 +339,35 @@ export function naoPedeReservaNova(texto: string): boolean {
   return DISPENSA_RESERVA.test(frase) || RESERVA_JA_FEITA.test(frase) || EXCLUI_A_RESERVA.test(frase);
 }
 
+/** Uma letra a mais, a menos, trocada ou fora de lugar. */
+function quaseIgual(a: string, b: string): boolean {
+  let i = 0;
+  while (i < a.length && a[i] === b[i]) i++;
+  const resto = (pulaA: number, pulaB: number) => a.slice(i + pulaA) === b.slice(i + pulaB);
+  return resto(1, 1) || resto(1, 0) || resto(0, 1) || (a[i] === b[i + 1] && a[i + 1] === b[i] && resto(2, 2));
+}
+
+/** "Resevar", "resrva" e "reserve" viram a palavra certa. "Preservar" e "reservei" ficam como estão. */
+export function corrigirReserva(texto: string): string {
+  return texto.replace(/\p{L}+/gu, (palavra) => {
+    const escrita = normalizarFrase(palavra);
+    if (escrita.includes("reserva") || escrita.startsWith("p")) return palavra;
+    return ["reserva", "reservar", "reservas", "reservando"].find((certa) => quaseIgual(escrita, certa)) ?? palavra;
+  });
+}
+
+/** Pede uma mesa sem a palavra "reserva": "queria uma mesa", "mesa para 4 pessoas". Na dúvida, não. */
+export function pedeMesa(texto: string): boolean {
+  const frase = normalizarFrase(texto);
+  return (
+    PEDE_MESA.test(frase) &&
+    !MESA_DE_OUTRO_JEITO.test(frase) &&
+    !NAO_E_PEDIDO.test(frase) &&
+    !falaDePreco(frase) &&
+    !naoPedeReservaNova(frase)
+  );
+}
+
 const CANCELAR = "(?:can[cs]el(?:ar?|e|o|amento|ando)|desmar(?:car?|que|co|cando))";
 /** "Não quero cancelar", "não cancela" e "cancela não": é pra manter. */
 const NAO_CANCELAR =
@@ -374,6 +415,13 @@ export function ehPergunta(texto: string | undefined): boolean {
   return (
     /[a-z].*\?/.test(frase) ||
     /^(?:(?:oi+|ola|e|mas|ah|bom dia|boa (?:tarde|noite)|por favor)\W+)*(?:qual|quais|quant[oa]s?(?! antes)|(?:gostaria de|queria|quero) saber)\b/.test(frase)
+  );
+}
+
+/** "É possível?", "tem vaga?" no meio da reserva: só dá pra saber depois de ter o dia e as pessoas. */
+export function perguntaSeDa(texto: string | undefined): boolean {
+  return /^(?:(?:oi+|e|mas|sera|que|ainda|voces?|vcs?|ai)\W+)*(?:possivel|seria possivel|(?:tem|teria) (?:como|vagas?|lugar(?:es)?|mesas?|disponibilidade)|da(?:ria)?(?: certo| tempo)?|conseguem?|consigo|pode(?:m|ria)?(?: ser)?|posso|rola)(?:\W+(?:isso|ai|(?:pra|para) mim|por favor|ainda))*\W*\?\W*$/.test(
+    normalizarFrase(texto ?? "")
   );
 }
 

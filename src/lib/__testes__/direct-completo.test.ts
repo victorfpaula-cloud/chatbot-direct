@@ -413,6 +413,45 @@ describe("reserva: entende tudo de uma vez e não erra a data", () => {
     banco.chatbot_conversations = [];
     expect(await dizer("reserva pra próxima sexta")).toMatch(/^Não estamos aceitando reservas pra sexta-feira, 01\/01\.\n\nPra qual dia/);
   });
+  it("pede mesa com outras palavras, ou escreve reserva errado: abre a reserva igual", async () => {
+    gemini = () => "NÃO ERA PRA RESPONDER";
+    for (const [frase, resposta] of [
+      ["Queria uma mesa", /^Pra qual dia/],
+      ["Mesa para 6 pessoas", /^Anotei: 6 pessoas\.\n\nPra qual dia/],
+      ["Boa noite, dá pra resevar pra sábado à noite, 4 pessoas?", /^Anotei: sábado, 26\/12, jantar, 4 pessoas\.\n\nQual o melhor WhatsApp/],
+      ["Seria possível reserve uma mesa pra 5 e um bebê?", /^Pra qual dia/],
+      ["Queria uma mesa pra 4, dá pra aumentar depois?", /^Anotei: 4 pessoas\.\n\nPra qual dia/],
+    ] as const) {
+      expect(await dizer(frase)).toMatch(resposta);
+      banco.chatbot_conversations = [];
+    }
+    // Escrito errado também muda e cancela a reserva que já existe.
+    reservada();
+    expect(await dizer("quero alterar minha resrva")).toMatch(/^Achei sua reserva/);
+    banco.chatbot_conversations = [];
+    expect(await dizer("quero cancelar minha reseva")).toMatch(/^Você quer cancelar|Sim, cancelar/);
+  });
+  it("mesa que não é pedido de reserva continua com o atendimento normal", async () => {
+    gemini = () => "ok";
+    for (const frase of ["estou na mesa 12, pode me ajudar?", "quanto fica uma mesa pra 4?", "queria uma mesa agora, tem fila?"]) expect(await dizer(frase)).toBe("ok");
+    // Quem já reservou fala da mesa que tem.
+    reservada();
+    expect(await dizer("consegue uma mesa perto da janela pra gente?")).toBe("ok");
+    banco.chatbot_reservations = [];
+    // Com a equipe na conversa, "mesa pra 4" é resposta pra ela.
+    banco.chatbot_direct_pausas.push({ account_id: "c1", cliente_instagram_scoped_id: "cli", pausado_em: new Date().toISOString() });
+    for (const frase of ["mesa pra 4 pessoas", "pode reserve pra mim"]) expect(await dizer(frase)).toBe("");
+    banco.chatbot_direct_pausas = [];
+    config().reserva_habilitada = false;
+    expect(await dizer("queria uma mesa pra 4")).toBe("ok");
+    expect(banco.chatbot_conversations).toHaveLength(0);
+  });
+  it("'é possível?' no meio da reserva não vai pro Gemini: o fluxo diz o que falta pra conferir", async () => {
+    gemini = () => "NÃO ERA PRA RESPONDER";
+    await dizer("reserva pra amanhã, 8 pessoas");
+    expect(await dizer("É possível?")).toBe('Já confiro pra você! Ainda preciso saber: é pro Almoço ou Jantar? Se mudou de ideia, digite "cancelar".');
+    expect(await tocar("RESERVA_PERIODO_JANTAR", "Jantar")).toBe("Qual o melhor WhatsApp pra contato?");
+  });
   it("dúvida no meio da reserva: o Gemini responde e o fluxo repete o que falta", async () => {
     let regras = "";
     config().reserva_regras_texto = "Tolerância de 15 minutos.";
@@ -422,7 +461,7 @@ describe("reserva: entende tudo de uma vez e não erra a data", () => {
     for (const duvida of ["Quanto custa o rodízio?", "Quanto custa hoje?", "gostaria de saber se tem estacionamento", "tem mesa na parte coberta?"]) {
       expect(await dizer(duvida)).toBe(`O rodízio é R$ 80. ~ ${FALTA}`);
     }
-    expect(regras).toMatch(/no MEIO de uma reserva automática por aqui \(anotado até agora: sábado, 26\/12, jantar\), AINDA NÃO confirmada.*Tolerância de 15 minutos/s);
+    expect(regras).toMatch(/no MEIO de uma reserva automática por aqui \(anotado até agora: sábado, 26\/12, jantar\), AINDA NÃO confirmada.*NUNCA diga que o assunto está fora do seu conhecimento.*Tolerância de 15 minutos/s);
     expect(regras).not.toMatch(/Reservas NÃO são feitas por você|Não encontramos reserva confirmada/);
     expect(ultimo()).toMatchObject({ tipo_resposta: "reserva", status: "respondido", resposta_enviada: `O rodízio é R$ 80.\n\n${FALTA}` });
     // Gemini fora do ar ou desligado: a reserva segue como sempre foi.
@@ -885,6 +924,18 @@ describe("lista de espera e reserva parada", () => {
     banco.chatbot_lembretes_reserva = [];
     banco.chatbot_conversations[0].humano_respondeu_em = new Date().toISOString();
     expect(await lembrarReservasParadas(clienteFalso)).toBe(0);
+  });
+  it("não lembra quem parou porque o dia que queria não dava, até escolher outro", async () => {
+    banco.chatbot_account_settings[0].reserva_datas_bloqueadas = "24/12/2026";
+    await mandar(evento({ text: "reserva pra amanhã" }));
+    envelhecer("chatbot_conversations", "atualizado_em", 30);
+    expect(await lembrarReservasParadas(clienteFalso)).toBe(0);
+    await mandar(evento({ text: "4 pessoas" }));
+    envelhecer("chatbot_conversations", "atualizado_em", 30);
+    expect(await lembrarReservasParadas(clienteFalso)).toBe(0);
+    await mandar(evento({ text: "então sábado" }));
+    envelhecer("chatbot_conversations", "atualizado_em", 30);
+    expect(await lembrarReservasParadas(clienteFalso)).toBe(1);
   });
   it("entende sim e não da oferta sem confundir outra frase", () => {
     expect(interpretarRespostaDaEspera("Sim!")).toBe(true);

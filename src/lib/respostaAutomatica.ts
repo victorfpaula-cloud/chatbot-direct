@@ -442,7 +442,7 @@ export async function responderComGemini(
   }
 
   const instrucaoSobreReserva = primeiraVariacaoDaPalavraChaveDeReserva && !opcoes.noMeioDaReserva
-    ? `Reservas NÃO são feitas por você — existe um fluxo automático separado, dedicado só a isso, que começa assim que a pessoa escrever a palavra "${primeiraVariacaoDaPalavraChaveDeReserva}" (ou fizer um pedido claro de reserva). Nunca diga que "não fazemos reservas", que reserva "não é possível por aqui" ou qualquer coisa parecida — se o assunto for reserva, apenas oriente a pessoa a dizer que quer fazer uma reserva (ou usar a palavra "${primeiraVariacaoDaPalavraChaveDeReserva}") para o fluxo de reserva começar.`
+    ? `Reservas NÃO são feitas por você — existe um fluxo automático separado, dedicado só a isso, que começa assim que a pessoa escrever a palavra "${primeiraVariacaoDaPalavraChaveDeReserva}" (ou fizer um pedido claro de reserva). Nunca diga que "não fazemos reservas", que reserva "não é possível por aqui" ou qualquer coisa parecida — se o assunto for reserva, apenas oriente a pessoa a dizer que quer fazer uma reserva (ou usar a palavra "${primeiraVariacaoDaPalavraChaveDeReserva}") para o fluxo de reserva começar. Reserva e mesa NUNCA são assunto fora do seu conhecimento, mesmo que uma regra acima mande não responder sobre isso.`
     : null;
 
   // Instrução fixa, interna, vale pra TODAS as contas (pedido do Victor, 05/11/2026: o Gemini
