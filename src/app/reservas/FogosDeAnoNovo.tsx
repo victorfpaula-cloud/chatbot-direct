@@ -5,10 +5,36 @@ import { ehEpocaDeAnoNovo } from "@/lib/anoNovo";
 
 const DURACAO_MS = 3000; // tempo total dos fogos na tela
 const FADE_MS = 600; // parte final, em que tudo vai sumindo
-const CORES = ["255,209,102", "255,255,255", "255,111,156", "110,231,249", "167,139,250", "134,239,172"];
+const SUBIDA_MS = 460;
+/** Momento de saída, posição na tela (fração) e as duas cores de cada um: fora e miolo. */
+const ROTEIRO = [
+  { sai: 0, x: 0.3, y: 0.26, cor: "255,196,87", miolo: "255,241,205" },
+  { sai: 380, x: 0.72, y: 0.18, cor: "255,105,160", miolo: "255,205,225" },
+  { sai: 800, x: 0.42, y: 0.38, cor: "94,214,255", miolo: "214,245,255" },
+  { sai: 1150, x: 0.64, y: 0.29, cor: "174,140,255", miolo: "255,226,150" },
+];
 
-type Faisca = { x: number; y: number; vx: number; vy: number; vida: number; duracao: number; cor: string };
-type Foguete = { sai: number; x: number; alvo: number; cor: string; estourou: boolean };
+type Faisca = {
+  x: number; y: number; vx: number; vy: number; vida: number; duracao: number;
+  cor: string; raio: number; fase: number;
+};
+
+/** Bolinha de luz com halo, desenhada uma vez por cor e carimbada em cada faísca. */
+function criarBrilho(cor: string): HTMLCanvasElement {
+  const c = document.createElement("canvas");
+  c.width = c.height = 48;
+  const g = c.getContext("2d");
+  if (g) {
+    const luz = g.createRadialGradient(24, 24, 0, 24, 24, 24);
+    luz.addColorStop(0, "rgba(255,255,255,1)");
+    luz.addColorStop(0.14, `rgba(${cor},1)`);
+    luz.addColorStop(0.42, `rgba(${cor},0.22)`);
+    luz.addColorStop(1, `rgba(${cor},0)`);
+    g.fillStyle = luz;
+    g.fillRect(0, 0, 48, 48);
+  }
+  return c;
+}
 
 /**
  * Fogos de Ano Novo ao abrir a tela do funcionário (pedido do Victor, dezembro/2026): uns 3 segundos
@@ -42,32 +68,48 @@ export function FogosDeAnoNovo() {
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.lineCap = "round";
 
-      // Momento de saída e posição (fração da tela) de cada foguete.
-      const roteiro = [
-        [0, 0.28, 0.24], [150, 0.74, 0.18], [450, 0.5, 0.34], [750, 0.2, 0.42],
-        [1000, 0.8, 0.36], [1300, 0.42, 0.16], [1600, 0.66, 0.28], [1700, 0.24, 0.22],
-      ];
-      const foguetes: Foguete[] = roteiro.map(([sai, x, alvo], i) => ({
-        sai, x: x * largura, alvo: alvo * altura, cor: CORES[i % CORES.length], estourou: false,
-      }));
-      const SUBIDA_MS = 420;
-      const alcance = Math.min(largura, 520) * 0.55;
+      const brilhos = new Map<string, HTMLCanvasElement>();
+      const brilho = (cor: string) => {
+        let b = brilhos.get(cor);
+        if (!b) brilhos.set(cor, (b = criarBrilho(cor)));
+        return b;
+      };
+      const carimbar = (cor: string, x: number, y: number, raio: number, alfa: number) => {
+        ctx.globalAlpha = Math.max(0, Math.min(1, alfa));
+        ctx.drawImage(brilho(cor), x - raio, y - raio, raio * 2, raio * 2);
+        ctx.globalAlpha = 1;
+      };
+      const rastro = (cor: string, x1: number, y1: number, x2: number, y2: number, grossura: number, alfa: number) => {
+        ctx.strokeStyle = `rgba(${cor},${Math.max(0, alfa).toFixed(3)})`;
+        ctx.lineWidth = grossura;
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y2);
+        ctx.stroke();
+      };
+
+      const alcance = Math.min(largura, 520) * 0.68;
+      const foguetes = ROTEIRO.map((f) => ({ ...f, estourou: false, anteriorY: altura, clarao: 0 }));
       let faiscas: Faisca[] = [];
       let inicio: number | null = null;
       let anterior = 0;
 
-      function risco(x: number, y: number, dx: number, dy: number, cor: string, alfa: number, grossura: number) {
-        if (!ctx) return;
-        ctx.strokeStyle = `rgba(${cor},${alfa.toFixed(3)})`;
-        ctx.lineWidth = grossura;
-        ctx.beginPath();
-        ctx.moveTo(x, y);
-        ctx.lineTo(x - dx, y - dy);
-        ctx.stroke();
+      function estourar(x: number, y: number, cor: string, miolo: string) {
+        // Anel de fora, na cor do fogo, e um miolo mais claro e curto: dá volume de esfera.
+        for (const [quantas, forca, c, raio] of [[46, 1, cor, 5.5], [22, 0.52, miolo, 4]] as const) {
+          for (let i = 0; i < quantas; i++) {
+            const angulo = (i / quantas) * Math.PI * 2 + Math.random() * 0.1;
+            const v = alcance * forca * (0.9 + Math.random() * 0.2);
+            faiscas.push({
+              x, y, vx: Math.cos(angulo) * v, vy: Math.sin(angulo) * v,
+              vida: 0, duracao: 0.95 + Math.random() * 0.4, cor: c, raio, fase: Math.random() * Math.PI * 2,
+            });
+          }
+        }
       }
 
       function quadro(t: number) {
-        if (cancelado || !ctx) return;
+        if (cancelado || !ctx || !canvas) return;
         if (inicio === null) {
           inicio = t;
           anterior = t;
@@ -75,43 +117,53 @@ export function FogosDeAnoNovo() {
         const dt = Math.min((t - anterior) / 1000, 0.05);
         anterior = t;
         const decorrido = t - inicio;
-        const fade = decorrido > DURACAO_MS - FADE_MS ? Math.max(0, (DURACAO_MS - decorrido) / FADE_MS) : 1;
+        canvas.style.opacity = String(
+          decorrido > DURACAO_MS - FADE_MS ? Math.max(0, (DURACAO_MS - decorrido) / FADE_MS) : 1
+        );
 
-        ctx.clearRect(0, 0, largura, altura);
+        // Apaga aos poucos o quadro anterior (sem pintar o fundo): é o que deixa o rastro.
+        ctx.globalCompositeOperation = "destination-out";
+        ctx.fillStyle = `rgba(0,0,0,${(1 - Math.exp(-dt * 13)).toFixed(3)})`;
+        ctx.fillRect(0, 0, largura, altura);
+        ctx.globalCompositeOperation = "lighter";
+
         for (const f of foguetes) {
+          const x = f.x * largura;
+          const topo = f.y * altura;
+          if (f.clarao > 0) {
+            carimbar(f.cor, x, topo, 90 * (1.3 - f.clarao), f.clarao * 0.55);
+            f.clarao -= dt * 4;
+          }
           const p = (decorrido - f.sai) / SUBIDA_MS;
           if (f.estourou || p < 0) continue;
           if (p < 1) {
-            const subida = 1 - (1 - p) * (1 - p);
-            const y = altura - (altura - f.alvo) * subida;
-            risco(f.x, y, 0, -(8 + 30 * (1 - p)), f.cor, 0.9 * fade, 2.2);
+            const y = altura - (altura - topo) * (1 - (1 - p) * (1 - p));
+            const inicioY = f.anteriorY === altura ? y + 24 : f.anteriorY;
+            rastro(f.miolo, x, inicioY, x, y, 2, 0.75);
+            carimbar(f.miolo, x, y, 7, 0.95);
+            f.anteriorY = y;
             continue;
           }
           f.estourou = true;
-          const quantas = 84;
-          for (let i = 0; i < quantas; i++) {
-            const angulo = (i / quantas) * Math.PI * 2 + Math.random() * 0.12;
-            const forca = alcance * (i % 3 === 0 ? 0.55 + Math.random() * 0.25 : 0.9 + Math.random() * 0.35);
-            faiscas.push({
-              x: f.x, y: f.alvo, vx: Math.cos(angulo) * forca, vy: Math.sin(angulo) * forca,
-              vida: 0, duracao: 0.8 + Math.random() * 0.5, cor: i % 7 === 0 ? "255,255,255" : f.cor,
-            });
-          }
+          f.clarao = 1;
+          estourar(x, topo, f.cor, f.miolo);
         }
 
-        const freio = Math.pow(0.16, dt);
+        const freio = Math.pow(0.09, dt);
         faiscas = faiscas.filter((s) => s.vida < s.duracao);
         for (const s of faiscas) {
+          const { x, y } = s;
           s.vida += dt;
           s.vx *= freio;
-          s.vy = s.vy * freio + 90 * dt;
+          s.vy = s.vy * freio + 70 * dt;
           s.x += s.vx * dt;
           s.y += s.vy * dt;
           const resto = Math.max(0, 1 - s.vida / s.duracao);
-          // Brilho: um traço largo e fraco por baixo do traço vivo.
-          const alfa = Math.min(1, resto * 1.7) * fade;
-          risco(s.x, s.y, s.vx * 0.11, s.vy * 0.11, s.cor, alfa * 0.25, 4 + resto * 4);
-          risco(s.x, s.y, s.vx * 0.09, s.vy * 0.09, s.cor, alfa, 1.4 + resto * 1.8);
+          // No fim as faíscas cintilam antes de sumir.
+          const cintila = resto < 0.45 ? 0.35 + 0.65 * Math.abs(Math.sin(s.fase + s.vida * 26)) : 1;
+          const alfa = Math.min(1, resto * 2) * cintila;
+          rastro(s.cor, x, y, s.x, s.y, 0.6 + resto * 1.4, alfa * 0.8);
+          carimbar(s.cor, s.x, s.y, s.raio * (0.5 + resto * 0.6), alfa);
         }
 
         if (decorrido < DURACAO_MS) {
