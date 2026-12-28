@@ -368,6 +368,11 @@ export function pedeMesa(texto: string): boolean {
   );
 }
 
+/** "A reserva vai estar em que nome?": pergunta sobre a que já existe. Só vale pra quem tem uma. */
+export function perguntaDaReservaFeita(texto: string): boolean {
+  return /\bem (?:que|qual) nome\b|^(?:(?:e|mas|oi|ola|ah)\W+)*a reserva (?:vai|esta|ta|ficou|fica|foi|sera|e)\b/.test(normalizarFrase(texto));
+}
+
 const CANCELAR = "(?:can[cs]el(?:ar?|e|o|amento|ando)|desmar(?:car?|que|co|cando))";
 /** "Não quero cancelar", "não cancela" e "cancela não": é pra manter. */
 const NAO_CANCELAR =

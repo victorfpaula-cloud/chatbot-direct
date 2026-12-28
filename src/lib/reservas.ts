@@ -16,6 +16,7 @@ import {
   naoPedeReservaNova,
   pedeCancelamento,
   pedeMesa,
+  perguntaDaReservaFeita,
   perguntaSeDa,
   respondeCancelamento,
   soPedeReserva,
@@ -316,7 +317,10 @@ export async function processarMensagemDeReserva(
 
     // Quer cancelar, já tem reserva ou vai sem: quem responde é o atendimento normal, que recebe os
     // dados da reserva da pessoa (ver responderComGemini).
-    if (config?.chatbot_direct_habilitado !== false && naoPedeReservaNova(textoDaMensagem!)) return false;
+    if (config?.chatbot_direct_habilitado !== false) {
+      if (naoPedeReservaNova(textoDaMensagem!)) return false;
+      if (perguntaDaReservaFeita(textoDaMensagem!) && (await proximaReservaDoCliente(admin, conta.id, idDoCliente))) return false;
+    }
 
     await iniciarFluxo(admin, conta, idDoCliente, config, { texto: textoDaMensagem! });
     return true;

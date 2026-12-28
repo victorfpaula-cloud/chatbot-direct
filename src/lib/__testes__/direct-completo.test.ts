@@ -615,6 +615,17 @@ describe("reserva: entende tudo de uma vez e não erra a data", () => {
       expect(regras).not.toMatch(/escrever "cancelar reserva"/);
     }
   });
+  it("quem já reservou e pergunta sobre a reserva não começa outra", async () => {
+    gemini = () => "ok";
+    reservada();
+    for (const frase of ["A reserva vai estar em que nome", "a reserva ficou pra que horas?"]) expect(await dizer(frase)).toBe("ok");
+    expect(banco.chatbot_conversations).toHaveLength(0);
+    // Sem reserva nenhuma, ou pedindo de novo, o fluxo começa como sempre.
+    expect(await dizer("quero fazer outra reserva em nome do meu pai")).toMatch(/Pra qual dia/);
+    banco.chatbot_conversations = [];
+    banco.chatbot_reservations = [];
+    expect(await dizer("a reserva é pra sábado à noite")).toMatch(/^Anotei: sábado/);
+  });
   it("mudar a reserva: data e horário nunca viram número de pessoas", async () => {
     reservada({ cliente_nome: "Ana Souza" });
     expect(await dizer("quero mudar minha reserva")).toMatch(/^Achei sua reserva: sábado, 26\/12, jantar, 4 pessoas\. Quantas pessoas vão ser no total\?/);
