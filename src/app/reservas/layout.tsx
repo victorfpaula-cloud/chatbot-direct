@@ -4,7 +4,7 @@ import { SplashReservas } from "./SplashReservas";
 import { IndicadorDeCarregamento } from "./IndicadorDeCarregamento";
 import { BannerInstalarApp } from "./BannerInstalarApp";
 import { DefinicoesDoVidroLiquido } from "./VidroLiquido";
-import { NeveDeNatal } from "./NeveDeNatal";
+import { FogosDeAnoNovo } from "./FogosDeAnoNovo";
 import { CABECALHO_DE_CONTA_PAUSADA, CABECALHO_DE_VIDEO } from "@/lib/aberturaDoApp";
 import { exigirContaAtiva } from "@/lib/contaDaEquipe";
 import { navegadorMostraVidro } from "@/lib/vidro";
@@ -114,7 +114,7 @@ export default async function ReservasLayout({ children }: { children: React.Rea
           />
         </div>
 
-        <NeveDeNatal />
+        <FogosDeAnoNovo />
         <div className="relative z-10">{children}</div>
         {navegadorMostraVidro() && <DefinicoesDoVidroLiquido />}
       </div>

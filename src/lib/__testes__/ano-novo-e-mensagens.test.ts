@@ -1,21 +1,20 @@
 import { describe, expect, it } from "vitest";
-import { ehEpocaDeNatal } from "@/lib/natal";
+import { ehEpocaDeAnoNovo } from "@/lib/anoNovo";
 import { dividirRespostaEmMensagens } from "@/lib/respostaAutomatica";
 
-describe("ehEpocaDeNatal (fuso de São Paulo, de 1 a 24 de dezembro)", () => {
+describe("ehEpocaDeAnoNovo (fuso de São Paulo, de 26/12 a 1º/01)", () => {
   const casos: [string, boolean][] = [
-    ["2026-11-30T12:00:00-03:00", false],
-    ["2026-12-01T00:00:00-03:00", true],
-    ["2026-12-09T15:00:00-03:00", true],
-    ["2026-12-24T23:59:00-03:00", true],
-    ["2026-12-25T00:01:00-03:00", false],
-    ["2026-12-25T02:30:00Z", true], // ainda 24/12 à noite em São Paulo
-    ["2026-12-25T03:30:00Z", false],
-    ["2027-01-02T12:00:00-03:00", false],
-    ["2027-12-10T12:00:00-03:00", true], // volta no ano seguinte
+    ["2026-12-24T12:00:00-03:00", false],
+    ["2026-12-25T23:59:00-03:00", false],
+    ["2026-12-26T00:01:00-03:00", true],
+    ["2026-12-31T23:59:00-03:00", true],
+    ["2027-01-01T23:59:00-03:00", true],
+    ["2027-01-02T02:30:00Z", true], // ainda 1º/01 à noite em São Paulo
+    ["2027-01-02T03:30:00Z", false],
+    ["2027-12-30T12:00:00-03:00", true], // volta no ano seguinte
   ];
   for (const [data, esperado] of casos) {
-    it(`${data} -> ${esperado}`, () => expect(ehEpocaDeNatal(new Date(data))).toBe(esperado));
+    it(`${data} -> ${esperado}`, () => expect(ehEpocaDeAnoNovo(new Date(data))).toBe(esperado));
   }
 });
 

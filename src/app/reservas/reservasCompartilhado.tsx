@@ -3,7 +3,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { FormularioDeEdicaoDeReserva } from "./FormularioDeEdicaoDeReserva";
 import { BotaoExcluirReserva } from "./BotaoExcluirReserva";
-import { GorroDeNatal } from "./GorroDeNatal";
 import { CAMINHO_PESSOAS, CAMINHO_TICKET, linkDoWhatsapp } from "./estiloDeReservas";
 
 // Tudo neste arquivo é usado tanto pela tela "Hoje" (Server Component, com dados já carregados)
@@ -158,7 +157,6 @@ export function CartaoDeReserva({
           pessoas, alinhados no centro — @usuário e WhatsApp uma embaixo da outra, em vez de
           WhatsApp lá embaixo brigando com as ações. */}
       <div className="flex items-center gap-3">
-        {/* Wrapper do tamanho do avatar: é onde o gorrinho de Natal se pendura (só em dezembro). */}
         <div className="relative h-12 w-12 shrink-0 self-start">
           <div
             className={
@@ -182,7 +180,6 @@ export function CartaoDeReserva({
             </svg>
           </div>
           {foto}
-          <GorroDeNatal apagado={confirmado} />
         </div>
 
         <div className="min-w-0 flex-1">
