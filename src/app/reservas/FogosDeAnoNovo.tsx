@@ -3,16 +3,16 @@
 import { useEffect, useRef } from "react";
 import { ehEpocaDeAnoNovo } from "@/lib/anoNovo";
 
-const DURACAO_MS = 6000; // tempo total dos fogos na tela
-const FADE_MS = 900; // parte final, em que tudo vai sumindo
+const DURACAO_MS = 3000; // tempo total dos fogos na tela
+const FADE_MS = 600; // parte final, em que tudo vai sumindo
 const CORES = ["255,209,102", "255,255,255", "255,111,156", "110,231,249", "167,139,250", "134,239,172"];
 
 type Faisca = { x: number; y: number; vx: number; vy: number; vida: number; duracao: number; cor: string };
 type Foguete = { sai: number; x: number; alvo: number; cor: string; estourou: boolean };
 
 /**
- * Fogos de Ano Novo ao abrir a tela do funcionário (pedido do Victor, dezembro/2026): uns 6 segundos
- * e somem. Estouram TODA vez que a tela carrega, de 26/12 a 1º/01 (ver src/lib/anoNovo.ts). Não
+ * Fogos de Ano Novo ao abrir a tela do funcionário (pedido do Victor, dezembro/2026): uns 3 segundos
+ * e somem. Estouram TODA vez que a tela carrega, de 26/12 a 3/01 (ver src/lib/anoNovo.ts). Não
  * capturam toque (pointer-events: none), respeitam "reduzir movimento" do aparelho e, quando o app
  * abre com a splash em vídeo, esperam ela terminar pra não estourar escondidos atrás dela.
  */
@@ -44,13 +44,13 @@ export function FogosDeAnoNovo() {
 
       // Momento de saída e posição (fração da tela) de cada foguete.
       const roteiro = [
-        [0, 0.28, 0.24], [350, 0.74, 0.18], [1000, 0.5, 0.34], [1700, 0.2, 0.42],
-        [2200, 0.8, 0.36], [2900, 0.42, 0.16], [3500, 0.66, 0.28], [3650, 0.24, 0.22],
+        [0, 0.28, 0.24], [150, 0.74, 0.18], [450, 0.5, 0.34], [750, 0.2, 0.42],
+        [1000, 0.8, 0.36], [1300, 0.42, 0.16], [1600, 0.66, 0.28], [1700, 0.24, 0.22],
       ];
       const foguetes: Foguete[] = roteiro.map(([sai, x, alvo], i) => ({
         sai, x: x * largura, alvo: alvo * altura, cor: CORES[i % CORES.length], estourou: false,
       }));
-      const SUBIDA_MS = 650;
+      const SUBIDA_MS = 420;
       const alcance = Math.min(largura, 520) * 0.55;
       let faiscas: Faisca[] = [];
       let inicio: number | null = null;
@@ -94,7 +94,7 @@ export function FogosDeAnoNovo() {
             const forca = alcance * (i % 3 === 0 ? 0.55 + Math.random() * 0.25 : 0.9 + Math.random() * 0.35);
             faiscas.push({
               x: f.x, y: f.alvo, vx: Math.cos(angulo) * forca, vy: Math.sin(angulo) * forca,
-              vida: 0, duracao: 1.4 + Math.random() * 0.8, cor: i % 7 === 0 ? "255,255,255" : f.cor,
+              vida: 0, duracao: 0.8 + Math.random() * 0.5, cor: i % 7 === 0 ? "255,255,255" : f.cor,
             });
           }
         }
