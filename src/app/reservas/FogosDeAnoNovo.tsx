@@ -3,15 +3,14 @@
 import { useEffect, useRef } from "react";
 import { ehEpocaDeAnoNovo } from "@/lib/anoNovo";
 
-const DURACAO_MS = 3000; // tempo total dos fogos na tela
-const FADE_MS = 600; // parte final, em que tudo vai sumindo
-const SUBIDA_MS = 460;
+const DURACAO_MS = 1900; // tempo total dos fogos na tela
+const FADE_MS = 450; // parte final, em que tudo vai sumindo
+const SUBIDA_MS = 330;
 /** Momento de saída, posição na tela (fração) e as duas cores de cada um: fora e miolo. */
 const ROTEIRO = [
   { sai: 0, x: 0.3, y: 0.26, cor: "255,196,87", miolo: "255,241,205" },
-  { sai: 380, x: 0.72, y: 0.18, cor: "255,105,160", miolo: "255,205,225" },
-  { sai: 800, x: 0.42, y: 0.38, cor: "94,214,255", miolo: "214,245,255" },
-  { sai: 1150, x: 0.64, y: 0.29, cor: "174,140,255", miolo: "255,226,150" },
+  { sai: 220, x: 0.72, y: 0.19, cor: "255,105,160", miolo: "255,205,225" },
+  { sai: 450, x: 0.48, y: 0.36, cor: "94,214,255", miolo: "214,245,255" },
 ];
 
 type Faisca = {
@@ -37,8 +36,8 @@ function criarBrilho(cor: string): HTMLCanvasElement {
 }
 
 /**
- * Fogos de Ano Novo ao abrir a tela do funcionário (pedido do Victor, dezembro/2026): uns 3 segundos
- * e somem. Estouram TODA vez que a tela carrega, de 26/12 a 3/01 (ver src/lib/anoNovo.ts). Não
+ * Fogos de Ano Novo ao abrir a tela do funcionário (pedido do Victor, dezembro/2026): uns 2 segundos
+ * e somem. Só na abertura do app (ver o layout), de 26/12 a 3/01 (ver src/lib/anoNovo.ts). Não
  * capturam toque (pointer-events: none), respeitam "reduzir movimento" do aparelho e, quando o app
  * abre com a splash em vídeo, esperam ela terminar pra não estourar escondidos atrás dela.
  */
@@ -102,7 +101,7 @@ export function FogosDeAnoNovo() {
             const v = alcance * forca * (0.9 + Math.random() * 0.2);
             faiscas.push({
               x, y, vx: Math.cos(angulo) * v, vy: Math.sin(angulo) * v,
-              vida: 0, duracao: 0.95 + Math.random() * 0.4, cor: c, raio, fase: Math.random() * Math.PI * 2,
+              vida: 0, duracao: 0.65 + Math.random() * 0.25, cor: c, raio, fase: Math.random() * Math.PI * 2,
             });
           }
         }

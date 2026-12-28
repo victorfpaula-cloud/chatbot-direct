@@ -10,7 +10,14 @@ import {
   lerCarimboDeVerificacao,
   validarSessaoDeFuncionario,
 } from "@/lib/funcionarios-cookie";
-import { CABECALHO_DE_CONTA_PAUSADA, CABECALHO_DE_VIDEO, COOKIE_DO_VIDEO, abreComVideo } from "@/lib/aberturaDoApp";
+import {
+  CABECALHO_DE_ABERTURA,
+  CABECALHO_DE_CONTA_PAUSADA,
+  CABECALHO_DE_VIDEO,
+  COOKIE_DO_VIDEO,
+  abreComVideo,
+  ehAbertura,
+} from "@/lib/aberturaDoApp";
 import { hojeEmSaoPauloISO } from "@/lib/datas";
 
 /**
@@ -69,6 +76,8 @@ export async function middleware(request: NextRequest) {
   const comVideo = telaDaEquipe && abreComVideo(request.headers, request.cookies.get(COOKIE_DO_VIDEO)?.value);
   if (comVideo) request.headers.set(CABECALHO_DE_VIDEO, "1");
   else request.headers.delete(CABECALHO_DE_VIDEO);
+  if (telaDaEquipe && ehAbertura(request.headers)) request.headers.set(CABECALHO_DE_ABERTURA, "1");
+  else request.headers.delete(CABECALHO_DE_ABERTURA);
 
   const resposta = await controlarAcesso(request);
 

@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { abreComVideo } from "../aberturaDoApp";
+import { abreComVideo, ehAbertura } from "../aberturaDoApp";
 import { hojeEmSaoPauloISO } from "../datas";
 
 const cabecalhos = (referer?: string) =>
@@ -22,5 +22,14 @@ describe("abertura do app da equipe", () => {
 
   it("sem tela de carregando na raiz: ela adiaria o aviso de conta pausada", () => {
     expect(existsSync("src/app/loading.tsx")).toBe(false);
+  });
+});
+
+describe("ehAbertura", () => {
+  const de = (referer?: string) => new Headers({ host: "automesa.com.br", ...(referer ? { referer } : {}) });
+  it("abrir o app é abertura, mesmo com o vídeo do dia já visto; trocar de tela não", () => {
+    expect(ehAbertura(de())).toBe(true);
+    expect(ehAbertura(de("https://outro.site/x"))).toBe(true);
+    expect(ehAbertura(de("https://automesa.com.br/reservas/futuras"))).toBe(false);
   });
 });

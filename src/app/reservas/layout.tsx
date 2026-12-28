@@ -5,7 +5,7 @@ import { IndicadorDeCarregamento } from "./IndicadorDeCarregamento";
 import { BannerInstalarApp } from "./BannerInstalarApp";
 import { DefinicoesDoVidroLiquido } from "./VidroLiquido";
 import { FogosDeAnoNovo } from "./FogosDeAnoNovo";
-import { CABECALHO_DE_CONTA_PAUSADA, CABECALHO_DE_VIDEO } from "@/lib/aberturaDoApp";
+import { CABECALHO_DE_ABERTURA, CABECALHO_DE_CONTA_PAUSADA, CABECALHO_DE_VIDEO } from "@/lib/aberturaDoApp";
 import { exigirContaAtiva } from "@/lib/contaDaEquipe";
 import { navegadorMostraVidro } from "@/lib/vidro";
 import { outfit } from "./fonte";
@@ -114,7 +114,8 @@ export default async function ReservasLayout({ children }: { children: React.Rea
           />
         </div>
 
-        <FogosDeAnoNovo />
+        {/* Só ao abrir o app: trocar de tela lá dentro não solta fogos de novo. */}
+        {headers().get(CABECALHO_DE_ABERTURA) === "1" && <FogosDeAnoNovo />}
         <div className="relative z-10">{children}</div>
         {navegadorMostraVidro() && <DefinicoesDoVidroLiquido />}
       </div>
