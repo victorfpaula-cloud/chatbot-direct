@@ -81,5 +81,8 @@ export function tirarFormatacao(texto: string): string {
   return texto
     .replace(/\*\*(?=\S)([^*\n]+?)\*\*/g, "$1")
     .replace(/^#{1,6}[ \t]+/gm, "")
-    .replace(/^([ \t]*)\*[ \t]+/gm, "$1- ");
+    .replace(/^([ \t]*)\*[ \t]+/gm, "$1- ")
+    // Linha só com "---" (separador de markdown) chegava como traço à mostra.
+    .replace(/^[ \t]*-{3,}[ \t]*\n/gm, "")
+    .replace(/\n{3,}/g, "\n\n");
 }

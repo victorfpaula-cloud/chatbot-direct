@@ -26,7 +26,7 @@ describe("conversa natural", () => {
   });
   it("tira os símbolos que o Instagram não formata e não mexe no resto", () => {
     expect(tirarFormatacao("- **Individual:** R$ 145\n# Bolos\n* Casal")).toBe("- Individual: R$ 145\nBolos\n- Casal");
-    const intacto = "Promoção *hoje*, 2 * 3 = 6\n---\nhttps://x.com/a_b?c=1#d";
+    const intacto = "Promoção *hoje*, 2 * 3 = 6\nhttps://x.com/a_b?c=1#d";
     expect(tirarFormatacao(intacto)).toBe(intacto);
   });
   it("tira das regras só o exemplo de frase pronta", () => {
@@ -41,4 +41,8 @@ describe("conversa natural", () => {
     const texto = montarInstrucaoDeConversa(null, null, new Date());
     for (const trecho of ["formas de pagamento", "Pedido já feito", "falar com uma pessoa", "Nunca invente"]) expect(texto).toContain(trecho);
   });
+});
+
+it("tira a linha de separador --- que sobrava antes do link", () => {
+  expect(tirarFormatacao("Veja aqui:\n---\nhttps://exemplo.com.br/unidades/")).toBe("Veja aqui:\nhttps://exemplo.com.br/unidades/");
 });
