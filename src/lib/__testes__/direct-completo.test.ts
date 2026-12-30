@@ -20,6 +20,7 @@ vi.mock("@/lib/metaMessaging", async () => {
     enviarMensagemDirect: vi.fn(async (_t: string, c: string, texto: string) => registrar(c, texto)),
     enviarMensagemComBotoes: vi.fn(async (_t: string, c: string, texto: string, b: any[]) => registrar(c, `${texto} [${b.map((x) => x.titulo).join("|")}]`)),
     buscarPerfilDoCliente: vi.fn(async () => ({ nome: "Ana Souza", username: "ana" })),
+    mostrarDigitando: vi.fn(async () => {}),
   };
 });
 vi.mock("@/lib/notificacoesAdmin", () => ({ notificarNovaReserva: vi.fn(), notificarLotacaoAtingida: vi.fn(), notificarLotacaoParcial: vi.fn() }));
@@ -1039,5 +1040,45 @@ describe("reserva incluída pela equipe", () => {
     expect(falta({ nome: "" })).toBe("Escreva o nome.");
     expect(falta({ whatsapp: "999" })).toBe("Confira o WhatsApp: faltam números.");
     expect(falta({ whatsapp: "17 99999-0000" })).toBeNull();
+  });
+});
+
+describe("resposta adiantada enquanto espera a pessoa terminar", () => {
+  const pedidos: any[] = [];
+  beforeEach(() => {
+    pedidos.length = 0;
+    gemini = (c) => (pedidos.push(c), "resposta do gemini");
+  });
+  it("uma mensagem só: um pedido só, feito durante a espera", async () => {
+    await mandar(evento({ text: "vocês têm bolo?" }));
+    expect(pedidos).toHaveLength(1);
+    expect(enviadas).toEqual(["resposta do gemini"]);
+  });
+  it("duas seguidas: uma resposta só, com as duas perguntas", async () => {
+    await correndo(Promise.all([
+      mandar(evento({ text: "vocês têm bolo?" })),
+      new Promise((r) => setTimeout(r, 1000)).then(() => mandar(evento({ text: "e quanto custa?" }))),
+    ]));
+    expect(enviadas).toEqual(["resposta do gemini"]);
+    expect(pedidos.at(-1).contents.at(-1).parts[0].text).toBe("vocês têm bolo?\ne quanto custa?");
+  });
+  it("o bot falou com a pessoa durante a espera: refaz com o histórico novo", async () => {
+    setTimeout(() => {
+      banco.chatbot_direct_mids_enviados.push({ mid: "x", cliente_id: "cli", enviado_em: new Date().toISOString() });
+      banco.chatbot_atendimentos.push({ account_id: "c1", instagram_scoped_id: "cli", mensagem_recebida: "oi", resposta_enviada: "Oi! Tudo bem?", tipo_resposta: "gemini", criado_em: new Date().toISOString() });
+    }, 1000);
+    await mandar(evento({ text: "vocês têm bolo?" }));
+    expect(enviadas).toEqual(["resposta do gemini"]);
+    expect(pedidos.at(-1).contents).toHaveLength(3);
+    expect(pedidos.at(-1).system_instruction.parts[0].text).toMatch(/NÃO cumprimente de novo/);
+  });
+  it("palavra-chave não gasta pedido; conta sem configuração fica em silêncio, sem erro", async () => {
+    await mandar(evento({ text: "me manda o cardápio" }));
+    expect(enviadas.splice(0)).toEqual(["LINK DO CARDÁPIO"]);
+    expect(pedidos).toHaveLength(0);
+    Object.assign(banco.chatbot_account_settings[0], { base_conhecimento: null, reserva_habilitada: false });
+    await mandar(evento({ text: "vocês têm bolo?" }));
+    expect(enviadas).toEqual([]);
+    expect(ultimo()).toMatchObject({ tipo_resposta: "sem_resposta", status: "sem_resposta" });
   });
 });

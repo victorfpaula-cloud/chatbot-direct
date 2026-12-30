@@ -49,6 +49,25 @@ export async function enviarMensagemDirect(
   }
 }
 
+/** "Digitando..." na conversa enquanto a resposta é preparada. É só visual: falhar não muda nada. */
+export async function mostrarDigitando(tokenDaConta: string, igsidDoCliente: string): Promise<void> {
+  try {
+    const resposta = await fetch(
+      `https://graph.facebook.com/${GRAPH_API_VERSION}/me/messages?access_token=${encodeURIComponent(tokenDaConta)}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ recipient: { id: igsidDoCliente }, sender_action: "typing_on" }),
+        cache: "no-store",
+        signal: AbortSignal.timeout(TEMPO_LIMITE_DE_CONSULTA_MS),
+      }
+    );
+    if (!resposta.ok) console.warn(`"Digitando" não apareceu (status ${resposta.status}):`, (await resposta.text().catch(() => "")).slice(0, 300));
+  } catch (erro) {
+    console.warn('"Digitando" não apareceu:', erro instanceof Error ? erro.name : "erro");
+  }
+}
+
 async function enviarUmaMensagemDirect(
   tokenDaConta: string,
   igsidDoCliente: string,

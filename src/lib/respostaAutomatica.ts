@@ -1,6 +1,7 @@
 import { criarClienteAdmin } from "@/lib/supabase/admin";
-import { enviarMensagemDirect, buscarPerfilDoCliente } from "@/lib/metaMessaging";
+import { enviarMensagemDirect, buscarPerfilDoCliente, mostrarDigitando } from "@/lib/metaMessaging";
 import { gerarRespostaComGemini, detectarReclamacao, type TrocaAnterior } from "@/lib/gemini";
+import { montarInstrucaoDeConversa, tomDeVozNaConversa } from "@/lib/conversaNatural";
 import { enviarEmailDeReclamacao } from "@/lib/email";
 import { montarAvisoDeFechadoAgora, montarInstrucaoDeDiasFechados } from "@/lib/diasFechadosGemini";
 import { agoraFormatadoEmSaoPaulo } from "@/lib/datas";
@@ -151,11 +152,11 @@ export async function decidirEResponder(
     let duvidaRespondida: string | null = null;
     if (duvida) {
       // Duas perguntas seguidas viram uma resposta só: quem responde é a chamada da mais nova.
-      const perguntas = await agruparMensagensRapidas(admin, conta.id, idDoCliente, textoDaMensagem!);
+      const { texto: perguntas, adiantada } = await agruparJaPensando(admin, conta, idDoCliente, textoDaMensagem!, { noMeioDaReserva: duvida });
       if (perguntas === null) return { tipoResposta, respostaResumo, erroOcorrido };
       mensagem = { ...mensagem, text: perguntas };
       try {
-        duvidaRespondida = await responderComGemini(admin, conta, idDoCliente, perguntas, { noMeioDaReserva: duvida });
+        duvidaRespondida = await responderComGemini(admin, conta, idDoCliente, perguntas, { noMeioDaReserva: duvida, adiantada });
       } catch (erro) {
         console.error("Falha ao responder a dúvida no meio da reserva (a reserva segue):", erro);
       }
@@ -199,24 +200,19 @@ export async function decidirEResponder(
         // sem relação nenhuma). Um `null` aqui significa que já existe mensagem mais nova da
         // mesma pessoa esperando na fila — quem responde por tudo é aquela chamada, então essa
         // aqui não faz nada.
-        const textoAgrupado = await agruparMensagensRapidas(admin, conta.id, idDoCliente, textoDaMensagem);
+        const { data: palavrasChave, error: erroAoBuscarPalavrasChave } = await admin
+          .from("chatbot_keywords")
+          .select("palavra_chave, mensagens, pausa_entre_mensagens_ms")
+          .eq("account_id", conta.id)
+          .eq("ativo", true)
+          .order("created_at", { ascending: true });
 
-        if (textoAgrupado === null) {
-          tipoResposta = "sem_resposta";
-        } else {
-          const { data: palavrasChave, error: erroAoBuscarPalavrasChave } = await admin
-            .from("chatbot_keywords")
-            .select("palavra_chave, mensagens, pausa_entre_mensagens_ms")
-            .eq("account_id", conta.id)
-            .eq("ativo", true)
-            .order("created_at", { ascending: true });
+        if (erroAoBuscarPalavrasChave) throw erroAoBuscarPalavrasChave;
 
-          if (erroAoBuscarPalavrasChave) throw erroAoBuscarPalavrasChave;
-
+        const acharPalavraChave = (texto: string) => {
           // Palavra-chave só vale pro que a PESSOA escreveu, nunca pra descrição automática de uma foto.
-          const textoNormalizado = normalizar(textoAgrupado.split("\n").filter((l) => !l.startsWith(INICIO_DA_FOTO)).join("\n"));
-
-          const palavraChaveCorrespondente = (palavrasChave ?? []).find((pc) => {
+          const textoNormalizado = normalizar(texto.split("\n").filter((l) => !l.startsWith(INICIO_DA_FOTO)).join("\n"));
+          return (palavrasChave ?? []).find((pc) => {
             const variacoes = (pc.palavra_chave ?? "")
               .split(",")
               .map((v: string) => normalizar(v.trim()))
@@ -224,6 +220,16 @@ export async function decidirEResponder(
 
             return variacoes.some((variacao: string) => textoNormalizado.includes(variacao));
           });
+        };
+
+        const { texto: textoAgrupado, adiantada } = acharPalavraChave(textoDaMensagem)
+          ? { texto: await agruparMensagensRapidas(admin, conta.id, idDoCliente, textoDaMensagem), adiantada: undefined }
+          : await agruparJaPensando(admin, conta, idDoCliente, textoDaMensagem);
+
+        if (textoAgrupado === null) {
+          tipoResposta = "sem_resposta";
+        } else {
+          const palavraChaveCorrespondente = acharPalavraChave(textoAgrupado);
 
           if (palavraChaveCorrespondente) {
             const mensagensDaSequencia: string[] = Array.isArray(palavraChaveCorrespondente.mensagens)
@@ -241,7 +247,7 @@ export async function decidirEResponder(
             tipoResposta = "palavra_chave";
             respostaResumo = mensagensDaSequencia.join(" | ") || null;
           } else {
-            const respostaGemini = await responderComGemini(admin, conta, idDoCliente, textoAgrupado, { falharSeVazio: true });
+            const respostaGemini = await responderComGemini(admin, conta, idDoCliente, textoAgrupado, { falharSeVazio: true, adiantada });
 
             if (respostaGemini) {
               tipoResposta = "gemini";
@@ -345,11 +351,58 @@ async function responderMidia(
   }
 
   // Junta com o que a pessoa escrever logo depois da foto ("quanto custa esse?").
-  const texto = await agruparMensagensRapidas(admin, conta.id, idDoCliente, `${INICIO_DA_FOTO} ${midia.descricao.replace(/\s+/g, " ")}]`);
+  const { texto, adiantada } = await agruparJaPensando(admin, conta, idDoCliente, `${INICIO_DA_FOTO} ${midia.descricao.replace(/\s+/g, " ")}]`);
   if (texto === null) return silencio;
-  const resposta = await responderComGemini(admin, conta, idDoCliente, texto, { falharSeVazio: true });
+  const resposta = await responderComGemini(admin, conta, idDoCliente, texto, { falharSeVazio: true, adiantada });
   return resposta ? { tipo: "gemini", texto: resposta } : silencio;
 }
+
+/**
+ * Espera pra ver se a pessoa completa a mensagem (ver agruparMensagensRapidas) e, enquanto isso, já
+ * pede a resposta ao Gemini: antes os 2,5s da espera eram tempo parado. Se chegou outra mensagem, ou
+ * se o bot falou com a pessoa nesse meio tempo (o histórico lido no começo ficou velho), a resposta
+ * adiantada é descartada e quem chama gera outra.
+ */
+async function agruparJaPensando(
+  admin: Admin,
+  conta: Conta,
+  idDoCliente: string,
+  texto: string,
+  opcoes: OpcoesDaResposta = {}
+): Promise<{ texto: string | null; adiantada?: Promise<RespostaGerada> }> {
+  // 3s de folga: a resposta anterior só entra no histórico um instante depois de enviada.
+  const desde = new Date(Date.now() - 3000).toISOString();
+  const cancelamento = new AbortController();
+  const adiantada = gerarRespostaDaConta(admin, conta, idDoCliente, texto, {
+    ...opcoes,
+    cancelar: cancelamento.signal,
+    aoComecar: () => void mostrarDigitando(conta.access_token, idDoCliente),
+  });
+  adiantada.catch(() => {}); // o erro de verdade aparece pra quem der await nela
+
+  const agrupado = await agruparMensagensRapidas(admin, conta.id, idDoCliente, texto);
+  if (agrupado === texto) {
+    const { data: falouAgora, error } = await admin
+      .from("chatbot_direct_mids_enviados")
+      .select("mid")
+      .eq("cliente_id", idDoCliente)
+      .gte("enviado_em", desde)
+      .limit(1)
+      .maybeSingle();
+    if (!error && !falouAgora) return { texto: agrupado, adiantada };
+  }
+  cancelamento.abort();
+  return { texto: agrupado };
+}
+
+type RespostaGerada = string | null | undefined;
+type OpcoesDaResposta = {
+  /** A instrução de duvidaNoMeioDaReserva, no lugar das outras sobre reserva. */
+  noMeioDaReserva?: string;
+  cancelar?: AbortSignal;
+  /** Chamado só quando a conta vai mesmo responder, logo antes de pedir ao Gemini. */
+  aoComecar?: () => void;
+};
 
 /**
  * Exportada (além de usada aqui dentro) pra o webhook do WhatsApp (src/app/api/webhook/whatsapp/
@@ -365,9 +418,50 @@ export async function responderComGemini(
   idDoCliente: string,
   textoDaMensagem: string,
   // `falharSeVazio`: Gemini fora do ar vira erro (a mensagem fica na fila e é tentada de novo).
-  // `noMeioDaReserva`: a instrução de duvidaNoMeioDaReserva, no lugar das outras sobre reserva.
-  opcoes: { falharSeVazio?: boolean; noMeioDaReserva?: string } = {}
+  // `adiantada`: resposta que já vinha sendo preparada durante a espera (ver agruparJaPensando).
+  opcoes: { falharSeVazio?: boolean; noMeioDaReserva?: string; adiantada?: Promise<RespostaGerada> } = {}
 ): Promise<string | null> {
+  const respostaGerada = await (opcoes.adiantada ??
+    gerarRespostaDaConta(admin, conta, idDoCliente, textoDaMensagem, { noMeioDaReserva: opcoes.noMeioDaReserva }));
+
+  if (!respostaGerada) {
+    if (respostaGerada === null && opcoes.falharSeVazio) throw new Error("Gemini não respondeu a tempo.");
+    return null;
+  }
+
+  // Checagem extra, em paralelo com o envio: nunca lança erro nem atrasa a resposta.
+  const conferindoReclamacao = opcoes.noMeioDaReserva ? null : detectarReclamacao(textoDaMensagem);
+
+  await enviarRespostaEmPartes(
+    (parte) => enviarMensagemDirect(conta.access_token, idDoCliente, parte),
+    respostaGerada
+  );
+
+  // Aguarda aqui (em vez de disparar "solto") porque em ambiente serverless (Vercel) o processo pode
+  // ser encerrado assim que a função responder pra Meta, e o e-mail nunca sairia.
+  if (await conferindoReclamacao) {
+    const perfil = await buscarPerfilDoCliente(conta.access_token, idDoCliente);
+    await enviarEmailDeReclamacao({
+      contaNome: conta.instagram_username ? `@${conta.instagram_username}` : conta.page_name ?? "conta sem nome",
+      clienteNome: perfil.nome,
+      clienteUsername: perfil.username,
+      mensagemDoCliente: textoDaMensagem,
+      respostaEnviada: respostaGerada,
+      horario: agoraFormatadoEmSaoPaulo(),
+    });
+  }
+
+  return respostaGerada;
+}
+
+/** Monta o prompt da conta e pede a resposta. `undefined`: conta sem configuração, fica em silêncio. `null`: o Gemini falhou. */
+async function gerarRespostaDaConta(
+  admin: Admin,
+  conta: Conta,
+  idDoCliente: string,
+  textoDaMensagem: string,
+  opcoes: OpcoesDaResposta
+): Promise<RespostaGerada> {
   const { data: config, error: erroAoBuscarConfig } = await admin
     .from("chatbot_account_settings")
     .select(
@@ -380,7 +474,7 @@ export async function responderComGemini(
 
   if (!config) {
     // Conta ainda sem configuração de Gemini cadastrada — fica em silêncio.
-    return null;
+    return undefined;
   }
 
   // Chegou até aqui porque processarMensagemDeReserva (chamado ANTES do Gemini, em
@@ -422,8 +516,15 @@ export async function responderComGemini(
       ? `Composição de produtos do cardápio (use SOMENTE quando o cliente perguntar o que tem em algum produto específico):\n${config.cardapio_receitas_texto.trim()}\n\nEsta seção VALE ACIMA de qualquer regra geral que proíba falar de receitas (ex: "proibir a revelação de receitas"): descrever a COMPOSIÇÃO de um produto (do que ele é feito, camadas e componentes) NÃO é revelar receita, e é permitido e incentivado. Só continuam proibidos o modo de preparo, as proporções/quantidades e as marcas usadas. Nunca diga que "não posso falar de receitas" quando a pergunta for sobre o que tem num produto — responda descrevendo o produto.\n\nAo responder sobre esses produtos: pode descrever o produto por completo — do que é feito, as camadas/componentes (ex: "mousseline de limão coberto com chantilly e raspas de limão", "calda de frutas vermelhas com frutas frescas") — de um jeito que desperte vontade de experimentar. NUNCA revele a RECEITA: nada de modo de preparo/passo a passo de como é feito, nada de proporção ou quantidade de cada ingrediente, nada de marca específica usada (ex: marca da farinha) — mesmo que o cliente peça isso explicitamente. Se pedirem a receita, modo de preparo ou quantidades, NÃO diga que não pode falar de receitas e NÃO recuse de forma seca: contorne com naturalidade, respondendo pelo produto — descreva a composição, as camadas, os componentes e a experiência (sabor, textura, como chega à mesa), do jeito que um atendente faria numa conversa. Nunca dê receita profunda: nada de passo a passo, técnica, temperatura, tempo, proporção, quantidade, ingrediente exato usado no preparo ou marca.`
       : null;
 
+  const [historico, ultimaRespostaEm, reservaDoCliente] = await Promise.all([
+    buscarHistoricoRecente(admin, conta.id, idDoCliente),
+    buscarUltimaRespostaEm(admin, conta.id, idDoCliente),
+    primeiraVariacaoDaPalavraChaveDeReserva && !opcoes.noMeioDaReserva ? proximaReservaDoCliente(admin, conta.id, idDoCliente) : null,
+  ]);
+  const { tom, jargaoProibido } = tomDeVozNaConversa(config.tom_de_voz, historico.map((troca) => troca.respostaEnviada));
+
   const promptBaseDoSistema = [
-    config.tom_de_voz ? `Tom de voz a seguir:\n${config.tom_de_voz}` : null,
+    tom ? `Tom de voz a seguir:\n${tom}` : null,
     config.guardrails ? `Regras que você DEVE seguir sempre:\n${config.guardrails}` : null,
     config.base_conhecimento ? `Informações sobre o negócio:\n${config.base_conhecimento}` : null,
     conteudoDaBuscaAutomatica
@@ -438,27 +539,19 @@ export async function responderComGemini(
     // Conta sem NENHUMA configuração de Gemini preenchida ainda — continua em silêncio, mesmo que
     // reserva esteja ativada (a instrução de reserva abaixo só faz sentido complementando um
     // prompt que a conta já configurou de propósito).
-    return null;
+    return undefined;
   }
 
   const instrucaoSobreReserva = primeiraVariacaoDaPalavraChaveDeReserva && !opcoes.noMeioDaReserva
     ? `Reservas NÃO são feitas por você — existe um fluxo automático separado, dedicado só a isso, que começa assim que a pessoa escrever a palavra "${primeiraVariacaoDaPalavraChaveDeReserva}" (ou fizer um pedido claro de reserva). Nunca diga que "não fazemos reservas", que reserva "não é possível por aqui" ou qualquer coisa parecida — se o assunto for reserva, apenas oriente a pessoa a dizer que quer fazer uma reserva (ou usar a palavra "${primeiraVariacaoDaPalavraChaveDeReserva}") para o fluxo de reserva começar. Reserva e mesa NUNCA são assunto fora do seu conhecimento, mesmo que uma regra acima mande não responder sobre isso.`
     : null;
 
-  // Instrução fixa, interna, vale pra TODAS as contas (pedido do Victor, 05/11/2026: o Gemini
-  // vinha repetindo sempre a mesma saudação/despedida, mesmo no meio de uma conversa já andando —
-  // sem histórico nenhum, cada mensagem era tratada como se fosse a primeira). Complementa (não
-  // substitui) o histórico passado logo abaixo: o histórico dá o CONTEXTO, isso aqui dá a REGRA de
-  // como se comportar dentro desse contexto.
-  const instrucaoSobreContinuidade =
-    "Você está vendo o histórico recente dessa conversa (mensagens antigas primeiro, a de agora por último). Continue a conversa de forma natural e fluida, como quem já está conversando com a pessoa — NÃO repita saudação, nome do negócio, nem frases de fechamento (tipo \"qualquer dúvida estou à disposição\") se você já disse isso nas mensagens recentes. Varie o jeito de fechar a mensagem; às vezes nem precisa de fechamento nenhum, uma resposta direta já basta.";
-
   // Link em mensagem separada — pedido do Victor: colado no meio do texto, o link deixou de ficar
   // clicável (o Instagram não transforma em link quando vem colado no fim de um parágrafo longo).
   // Só usar quando o link fizer sentido de verdade naquele momento; o envio quebra a resposta nessa
   // linha "---" e manda a parte do link sozinha (ver enviarRespostaEmPartes).
   const instrucaoSobreLinks =
-    "Quando for útil mandar um link (ex: página de unidades, endereço ou pedidos) naquele momento da conversa — não em toda resposta, só quando fizer sentido de verdade —, faça assim: escreva a explicação normalmente e termine essa primeira parte com uma frase que anuncia o link (ex: \"vou te mandar o link aqui embaixo\"). Depois, uma linha contendo somente ---. Na linha seguinte, o link sozinho numa linha. Se fizer sentido, pode escrever uma frase curta de fechamento, do jeito que você escreveria normalmente, em linha própria abaixo do link (nunca na mesma linha). Nunca use --- para outra coisa.";
+    "Quando um link ajudar de verdade naquele momento (não em toda resposta, e sem repetir um que já foi mandado nesta conversa, a não ser que a pessoa peça), faça assim: escreva a resposta normalmente, sem o link no meio dela. Depois, uma linha contendo somente ---. Na linha seguinte, o link sozinho, sem mais nada depois. Nunca use --- para outra coisa.";
 
   // Dia e hora de AGORA (São Paulo) — sem isso o Gemini não sabe que dia é hoje e respondia "estamos
   // abertos" num domingo em que o horário é diferente (caso Stop Bike). Vale pra todas as contas.
@@ -474,10 +567,6 @@ export async function responderComGemini(
     console.error("Falha ao montar calendário de fechamentos:", e);
   }
 
-  const [historico, reservaDoCliente] = await Promise.all([
-    buscarHistoricoRecente(admin, conta.id, idDoCliente),
-    instrucaoSobreReserva ? proximaReservaDoCliente(admin, conta.id, idDoCliente) : null,
-  ]);
   const instrucaoSobreReservaFeita =
     instrucaoSobreReserva && montarInstrucaoSobreReservaFeita(reservaDoCliente, primeiraVariacaoDaPalavraChaveDeReserva!);
 
@@ -488,50 +577,23 @@ export async function responderComGemini(
     instrucaoSobreReserva,
     instrucaoSobreReservaFeita,
     opcoes.noMeioDaReserva,
-    instrucaoSobreContinuidade,
     instrucaoSobreLinks,
+    montarInstrucaoDeConversa(ultimaRespostaEm, jargaoProibido, new Date()),
     textoDaMensagem.includes(INICIO_DA_FOTO) ? INSTRUCAO_SOBRE_FOTO : null,
     avisoDeFechadoAgora, // sempre por último: é o que o Gemini mais respeita
   ]
     .filter(Boolean)
     .join("\n\n");
 
-  const respostaGerada = await gerarRespostaComGemini(promptDoSistema, textoDaMensagem, historico);
-
-  if (!respostaGerada) {
-    if (opcoes.falharSeVazio) throw new Error("Gemini não respondeu a tempo.");
-    return null;
-  }
-
-  await enviarRespostaEmPartes(
-    (parte) => enviarMensagemDirect(conta.access_token, idDoCliente, parte),
-    respostaGerada
-  );
-
-  // Checagem extra, DEPOIS da resposta de verdade já ter sido enviada na linha acima — nunca
-  // atrasa nem arrisca a resposta ao cliente. Aguarda aqui (em vez de disparar "solto") porque em
-  // ambiente serverless (Vercel) o processo pode ser encerrado assim que a função devolver a
-  // resposta HTTP pra Meta — sem aguardar, o envio do e-mail arriscaria nunca completar.
-  if (!opcoes.noMeioDaReserva && (await detectarReclamacao(textoDaMensagem))) {
-    const perfil = await buscarPerfilDoCliente(conta.access_token, idDoCliente);
-    await enviarEmailDeReclamacao({
-      contaNome: conta.instagram_username ? `@${conta.instagram_username}` : conta.page_name ?? "conta sem nome",
-      clienteNome: perfil.nome,
-      clienteUsername: perfil.username,
-      mensagemDoCliente: textoDaMensagem,
-      respostaEnviada: respostaGerada,
-      horario: agoraFormatadoEmSaoPaulo(),
-    });
-  }
-
-  return respostaGerada;
+  opcoes.aoComecar?.();
+  return gerarRespostaComGemini(promptDoSistema, textoDaMensagem, historico, opcoes.cancelar);
 }
 
 // Quantas trocas anteriores entram no histórico mandado pro Gemini — curto de propósito: o
 // suficiente pra não repetir saudação/despedida nem perder o fio da conversa, sem inflar toda
 // chamada com uma conversa inteira (custo e tempo de resposta sobem à toa, e conversa muito velha
 // raramente importa pra responder a mensagem de agora).
-const LIMITE_DO_HISTORICO = 6;
+const LIMITE_DO_HISTORICO = 10;
 
 /**
  * Busca as últimas trocas de verdade (mensagem do cliente + resposta enviada) dessa pessoa com
@@ -566,6 +628,20 @@ async function buscarHistoricoRecente(admin: Admin, contaId: string, idDoCliente
   return (data ?? [])
     .reverse()
     .map((linha) => ({ mensagemDoCliente: linha.mensagem_recebida, respostaEnviada: linha.resposta_enviada as string }));
+}
+
+/** Quando a casa falou com a pessoa pela última vez, contando a reserva (que não entra no histórico). */
+async function buscarUltimaRespostaEm(admin: Admin, contaId: string, idDoCliente: string): Promise<Date | null> {
+  const { data } = await admin
+    .from("chatbot_atendimentos")
+    .select("criado_em")
+    .eq("account_id", contaId)
+    .eq("instagram_scoped_id", idDoCliente)
+    .not("resposta_enviada", "is", null)
+    .order("criado_em", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  return data?.criado_em ? new Date(data.criado_em) : null;
 }
 
 function normalizar(texto: string): string {

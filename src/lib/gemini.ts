@@ -1,3 +1,5 @@
+import { tirarFormatacao } from "@/lib/conversaNatural";
+
 // Chamada à API do Gemini (Google) pra gerar a resposta quando nenhuma palavra-chave bate.
 // O nome do modelo é configurável via variável de ambiente (GEMINI_MODEL) — se o nome padrão
 // abaixo não existir mais na sua conta do Google AI Studio, dá pra trocar sem precisar mexer
@@ -12,6 +14,8 @@ const PRAZO_TOTAL_DE_RESPOSTA_MS = 38_000;
 const TEMPO_MINIMO_PRA_TENTAR_DE_NOVO_MS = 12_000;
 const TEMPO_LIMITE_DE_CLASSIFICACAO_MS = 8_000;
 
+const contarTokens = (n: unknown) => (typeof n === "number" ? n : 0);
+
 export type TrocaAnterior = { mensagemDoCliente: string; respostaEnviada: string };
 
 /**
@@ -24,7 +28,9 @@ export type TrocaAnterior = { mensagemDoCliente: string; respostaEnviada: string
 export async function gerarRespostaComGemini(
   promptDoSistema: string,
   mensagemDoCliente: string,
-  historico: TrocaAnterior[] = []
+  historico: TrocaAnterior[] = [],
+  // Avisa que a resposta não serve mais (a pessoa completou a mensagem): para sem tentar de novo.
+  cancelar?: AbortSignal
 ): Promise<string | null> {
   const apiKey = process.env.GEMINI_API_KEY;
 
@@ -50,6 +56,8 @@ export async function gerarRespostaComGemini(
   // antes o cliente ficava sem resposta. Erro definitivo (chave/pedido inválido) não repete.
   const prazo = Date.now() + PRAZO_TOTAL_DE_RESPOSTA_MS;
   for (let tentativa = 1; tentativa <= TENTATIVAS_DE_RESPOSTA; tentativa++) {
+    const inicio = Date.now();
+    const limite = AbortSignal.timeout(Math.max(1, prazo - inicio));
     try {
       const resposta = await fetch(
         `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${apiKey}`,
@@ -58,14 +66,20 @@ export async function gerarRespostaComGemini(
           headers: { "Content-Type": "application/json" },
           body: corpo,
           cache: "no-store",
-          signal: AbortSignal.timeout(Math.max(1, prazo - Date.now())),
+          signal: cancelar ? AbortSignal.any([limite, cancelar]) : limite,
         }
       );
 
       if (resposta.ok) {
         const dados = await resposta.json();
-        const texto = dados?.candidates?.[0]?.content?.parts?.[0]?.text;
-        if (typeof texto === "string" && texto.trim()) return texto.trim();
+        const partes: any[] = dados?.candidates?.[0]?.content?.parts ?? [];
+        const texto = partes.filter((p) => !p?.thought && typeof p?.text === "string").map((p) => p.text).join("").trim();
+        const uso = dados?.usageMetadata;
+        console.log(
+          `Gemini ${dados?.modelVersion ?? GEMINI_MODEL}: ${Date.now() - inicio}ms, entrada ${contarTokens(uso?.promptTokenCount)}, ` +
+            `pensamento ${contarTokens(uso?.thoughtsTokenCount)}, resposta ${contarTokens(uso?.candidatesTokenCount)}`
+        );
+        if (texto) return tirarFormatacao(texto);
         console.error(`Gemini respondeu vazio (tentativa ${tentativa}):`, dados?.candidates?.[0]?.finishReason);
       } else {
         const corpoErro = await resposta.text().catch(() => "");
@@ -73,6 +87,7 @@ export async function gerarRespostaComGemini(
         if (resposta.status !== 429 && resposta.status < 500) return null;
       }
     } catch (erro) {
+      if (cancelar?.aborted) return null;
       console.error(`Falha ao chamar o Gemini (tentativa ${tentativa}):`, erro instanceof Error ? erro.name : "erro");
     }
     if (prazo - Date.now() < TEMPO_MINIMO_PRA_TENTAR_DE_NOVO_MS) return null;

@@ -24,6 +24,7 @@ const INSTRUCOES =
   "O bot divide sozinho respostas longas. Ele ouve áudio (vira texto e pode até abrir uma reserva), olha foto e agradece marcação em story " +
   "(midia_direct_habilitada); vídeo, figurinha e post compartilhado ficam sem resposta. Mensagem que falha é tentada de novo sozinha (ver_mensagens_na_fila). " +
   "A reserva pelo Direct começa com a palavra-chave (mesmo escrita errado, tipo 'resevar') ou com um pedido de mesa ('queria uma mesa', 'mesa para 4'); se alguém da equipe estiver na conversa, só com a palavra-chave certa. " +
+  "O jeito de conversar já vem embutido em todas as contas: resposta curta, sem cumprimentar de novo no meio da conversa, sem negrito e com o jargão da casa no máximo uma vez por conversa (escreva no tom_de_voz como 'Nosso jargão é: ...'). Não precisa repetir isso nas regras da conta. " +
   "Na reserva pelo Direct o bot entende dia, período ou horário, pessoas e WhatsApp escritos de uma vez, em qualquer ordem, repete o que anotou e confere data a mais de 30 dias. " +
   "Dia que deixa dúvida ('sábado' escrito num sábado, 'sexta que vem') vira uma pergunta com as duas datas em botão. " +
   "Pergunta no meio da reserva é respondida pelo Gemini com a base de conhecimento, e o bot segue de onde parou: preço, regra de pagamento e lugar de mesa precisam estar lá. " +
