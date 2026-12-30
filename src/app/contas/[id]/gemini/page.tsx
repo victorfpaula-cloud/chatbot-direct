@@ -57,7 +57,7 @@ export default async function BasePage({ params, searchParams }: { params: { id:
       <form action="/api/gemini-config" method="POST" className="flex flex-col gap-4">
         <input type="hidden" name="account_id" value={params.id} />
         <input type="hidden" name="ficha_presente" value="1" />
-        <input type="hidden" name="duvidas_na_abertura" value={ficha.duvidas ?? ""} />
+        <input type="hidden" name="ficha_na_abertura" value={JSON.stringify(ficha)} />
         <CamposDaBase ficha={ficha} />
 
         <section className={CLASSE_SECAO}>

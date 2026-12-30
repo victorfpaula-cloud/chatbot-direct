@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { criarClienteAdmin } from "@/lib/supabase/admin";
-import { fichaDoFormulario, limparFicha, manterDuvidasNovas } from "@/lib/baseDoBot";
+import { fichaDoFormulario, limparFicha, juntarEdicao } from "@/lib/baseDoBot";
 
 /** Salva as telas Base e Jeito. Só mexe no que a tela mandou: uma nunca apaga o que é da outra. */
 export async function POST(request: NextRequest) {
@@ -22,7 +22,12 @@ export async function POST(request: NextRequest) {
   if (formData.has("ficha_presente")) {
     const atual = await admin.from("chatbot_account_settings").select("base_ficha").eq("account_id", accountId).maybeSingle();
     error = atual.error;
-    dados.base_ficha = manterDuvidasNovas(fichaDoFormulario(formData), texto("duvidas_na_abertura"), limparFicha(atual.data?.base_ficha).duvidas);
+    const noBanco = limparFicha(atual.data?.base_ficha);
+    let naAbertura = noBanco;
+    try {
+      if (formData.has("ficha_na_abertura")) naAbertura = limparFicha(JSON.parse(texto("ficha_na_abertura")));
+    } catch {}
+    dados.base_ficha = juntarEdicao(fichaDoFormulario(formData), naAbertura, noBanco);
   }
   if (!error) {
     ({ error } = await admin

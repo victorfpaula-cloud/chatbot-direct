@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { criarClienteAdmin } from "@/lib/supabase/admin";
-import { buscarDuvidasAbertas } from "@/lib/duvidasDoBot";
+import { situacaoDasDuvidas } from "@/lib/duvidasDoDono";
 import { Interruptor } from "@/app/contas/Interruptor";
 import { CLASSE_ESTADO_DESLIGADO } from "../estilosDeCampo";
 import TelasDaBase from "./TelasDaBase";
@@ -13,7 +13,7 @@ export default async function BaseDoBotLayout({ children, params }: { children: 
     admin.from("chatbot_account_settings").select("chatbot_direct_habilitado").eq("account_id", params.id).maybeSingle(),
     admin.from("chatbot_accounts").select("shoppinghub").eq("id", params.id).maybeSingle(),
     // Só o número da aba: se falhar, a tela abre igual.
-    buscarDuvidasAbertas(admin, params.id).catch(() => []),
+    situacaoDasDuvidas(admin, params.id).then((s) => s.abertas.length + s.paraAprovar.length).catch(() => 0),
   ]);
 
   return (
@@ -38,7 +38,7 @@ export default async function BaseDoBotLayout({ children, params }: { children: 
         </div>
       ) : (
         <>
-          <TelasDaBase contaId={params.id} duvidas={duvidas.length} />
+          <TelasDaBase contaId={params.id} duvidas={duvidas} />
           {children}
         </>
       )}

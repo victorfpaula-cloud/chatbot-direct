@@ -94,16 +94,21 @@ export function juntarDuvida(duvidas: string | undefined, pergunta: string, resp
 }
 
 /**
- * Aba da Base aberta antes de alguém ensinar uma dúvida: o que foi ensinado depois entra junto,
- * em vez de sumir quando a aba antiga é salva.
+ * Salvar a tela Base só vale para o campo que foi mexido nela. O que mudou no banco com a tela aberta
+ * (dúvida ensinada, resposta do dono aprovada) continua, em vez de voltar ao texto de antes.
  */
-export function manterDuvidasNovas(salvaAgora: FichaDaBase, duvidasNaAbertura: string, duvidasNoBanco: string | undefined): FichaDaBase {
-  const antes = duvidasNaAbertura.replace(/\r\n/g, "\n").trim();
-  const banco = duvidasNoBanco?.trim() ?? "";
-  if (banco === antes || !banco.startsWith(antes)) return salvaAgora;
-  const novas = banco.slice(antes.length).trim();
-  if (!novas || salvaAgora.duvidas?.includes(novas)) return salvaAgora;
-  return { ...salvaAgora, duvidas: [salvaAgora.duvidas, novas].filter(Boolean).join("\n\n") };
+export function juntarEdicao(salva: FichaDaBase, naAbertura: FichaDaBase, noBanco: FichaDaBase): FichaDaBase {
+  const ficha: FichaDaBase = {};
+  for (const { chave } of CAMPOS_DA_BASE) {
+    const [nova = "", antes = "", banco = ""] = [salva[chave], naAbertura[chave], noBanco[chave]];
+    let texto = nova === antes ? banco : nova;
+    if (nova !== antes && banco !== antes && banco.startsWith(antes)) {
+      const entrou = banco.slice(antes.length).trim();
+      if (entrou && !nova.includes(entrou)) texto = [nova, entrou].filter(Boolean).join("\n\n");
+    }
+    if (texto) ficha[chave] = texto;
+  }
+  return ficha;
 }
 
 // ---------- o que o bot não soube responder ----------

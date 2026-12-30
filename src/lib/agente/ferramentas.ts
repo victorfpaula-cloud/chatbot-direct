@@ -1,5 +1,6 @@
 import { CAMPOS_DA_BASE, limparFicha } from "@/lib/baseDoBot";
 import { COLUNAS_DO_CADASTRO, criarCadastro, linkDoCadastro, type Cadastro } from "@/lib/cadastros";
+import { aprovarRespostas, linkDasDuvidas, prepararPerguntas, situacaoDasDuvidas } from "@/lib/duvidasDoDono";
 import { buscarDuvidasAbertas, dispensarDuvida, ensinarResposta } from "@/lib/duvidasDoBot";
 import type { criarClienteAdmin } from "@/lib/supabase/admin";
 import { gerarHashDeSenha } from "@/lib/funcionarios";
@@ -331,6 +332,12 @@ export const FERRAMENTAS: Ferramenta[] = [
   { name: "listar_duvidas", escrita: false, description: "Perguntas de clientes (últimos 30 dias) que o bot não soube responder e ninguém ensinou ainda.",
     inputSchema: obj({ account_id: uuid }, ["account_id"]),
     executar: async (a, p) => buscarDuvidasAbertas(a, String(p.account_id)) },
+  { name: "ver_duvidas_do_dono", escrita: false, description: "Perguntas que estão com o dono (esperando), as que ele já respondeu com a revisão pronta (para_aprovar) e o link dele.",
+    inputSchema: obj({ account_id: uuid }, ["account_id"]),
+    executar: async (a, p) => {
+      const s = await situacaoDasDuvidas(a, String(p.account_id));
+      return { esperando: s.esperando, para_aprovar: s.paraAprovar, link: s.token ? linkDasDuvidas(s.token) : null, ainda_nao_enviadas: s.abertas.length };
+    } },
   { name: "listar_cadastros", escrita: false, description: "Clientes novos: link que o dono preenche, situação e o que ele já respondeu.",
     inputSchema: obj({}),
     executar: async (a) => ((ok(await a.from("chatbot_cadastros").select(COLUNAS_DO_CADASTRO).order("criado_em", { ascending: false }).limit(50)) ?? []) as Cadastro[])
@@ -343,6 +350,20 @@ export const FERRAMENTAS: Ferramenta[] = [
       await ensinarResposta(a, String(p.account_id), String(p.pergunta ?? ""), String(p.resposta ?? ""));
       if (Array.isArray(p.ids) && p.ids.length) await dispensarDuvida(a, String(p.account_id), p.ids.map(String));
       return { ensinado: true };
+    } },
+  { name: "preparar_duvidas_para_o_dono", escrita: true, description: "Junta as dúvidas em aberto em perguntas limpas, sem dados de cliente, e devolve o link que o dono usa para responder.",
+    inputSchema: obj({ account_id: uuid }, ["account_id"]),
+    executar: async (a, p) => {
+      const novas = await prepararPerguntas(a, String(p.account_id));
+      const s = await situacaoDasDuvidas(a, String(p.account_id));
+      return { novas, perguntas: s.esperando.map((q) => q.pergunta), link: s.token ? linkDasDuvidas(s.token) : null };
+    } },
+  { name: "aprovar_respostas_do_dono", escrita: true, description: "Coloca na base respostas do dono já revisadas (ids de ver_duvidas_do_dono). Só com o ok do administrador, e nunca as que têm alerta sem ele ler.",
+    inputSchema: obj({ account_id: uuid, ids: { type: "array", items: { type: "string" } } }, ["account_id", "ids"]),
+    executar: async (a, p) => {
+      const { paraAprovar } = await situacaoDasDuvidas(a, String(p.account_id));
+      const ids = (Array.isArray(p.ids) ? p.ids : []).map(String);
+      return { aprovadas: await aprovarRespostas(a, String(p.account_id), paraAprovar.flatMap((q) => ids.includes(q.id) && q.revisao ? [{ id: q.id, campo: q.revisao.campo, texto: q.revisao.texto, tirar: true }] : [])) };
     } },
   { name: "criar_link_cadastro", escrita: true, description: "Cria o link que o dono de um lugar preenche pelo celular (vale 30 dias). Com account_id, as respostas são para uma conta que já existe. Nada vai para o bot antes de o administrador conferir em Contas > Novo cliente.",
     inputSchema: obj({ nome: { type: "string" }, account_id: uuid }, ["nome"]),

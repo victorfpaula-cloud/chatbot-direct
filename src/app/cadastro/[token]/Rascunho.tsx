@@ -6,7 +6,7 @@ import { useEffect } from "react";
 export function Rascunho({ chave, enviado }: { chave: string; enviado: boolean }) {
   useEffect(() => {
     const nome = `cadastro_${chave}`;
-    const campos = Array.from(document.querySelectorAll<HTMLTextAreaElement>("textarea[name^=ficha_]"));
+    const campos = Array.from(document.querySelectorAll<HTMLTextAreaElement>("main form textarea"));
     try {
       if (enviado) {
         localStorage.removeItem(nome);

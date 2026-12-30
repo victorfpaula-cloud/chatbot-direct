@@ -1,13 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const gemini = vi.fn(async (..._a: any[]) => "Aceitamos sim!\n---\nQuer reservar?");
-vi.mock("@/lib/gemini", () => ({ gerarRespostaComGemini: (...a: any[]) => gemini(...a), detectarReclamacao: vi.fn() }));
+const geminiJson = vi.fn(async (..._a: any[]): Promise<any> => null);
+vi.mock("@/lib/gemini", () => ({ gerarJsonComGemini: (...a: any[]) => geminiJson(...a), gerarRespostaComGemini: (...a: any[]) => gemini(...a), detectarReclamacao: vi.fn() }));
 vi.mock("@/lib/metaMessaging", () => ({ enviarMensagemDirect: vi.fn(), enviarMensagemComBotoes: vi.fn(), buscarPerfilDoCliente: vi.fn(), mostrarDigitando: vi.fn() }));
 
 import {
-  agruparDuvidas, CAMPOS_DA_BASE, camposQueFaltam, fichaDoFormulario, juntarDuvida, limparFicha, manterDuvidasNovas, montarTextoDaBase, naoSoubeResponder, TRECHOS_DE_NAO_SEI,
+  agruparDuvidas, CAMPOS_DA_BASE, camposQueFaltam, fichaDoFormulario, juntarDuvida, limparFicha, juntarEdicao, montarTextoDaBase, naoSoubeResponder, TRECHOS_DE_NAO_SEI,
 } from "@/lib/baseDoBot";
 import { aplicarCadastro, cadastroDoLink } from "@/lib/cadastros";
+import { aprovarRespostas, conferirRevisao, encaixarNaFicha, prepararPerguntas, receberRespostas, semDadosPessoais } from "@/lib/duvidasDoDono";
 import { responderTeste } from "@/lib/respostaAutomatica";
 import { foraDoHorarioComercial, resumirResultado } from "@/lib/relatorioSemanal";
 import { validarCampos } from "@/lib/agente/ferramentas";
@@ -20,7 +22,7 @@ function banco(tabelas: Record<string, any>) {
     const q: any = {
       then: (ok: any) => Promise.resolve({ data: tabelas[tabela] ?? null, error: null }).then(ok),
     };
-    for (const m of ["select", "eq", "in", "is", "or", "order", "limit", "maybeSingle", "single"]) q[m] = () => q;
+    for (const m of ["select", "eq", "in", "is", "or", "order", "limit", "not", "maybeSingle", "single"]) q[m] = () => q;
     for (const m of ["insert", "update", "upsert", "delete"]) q[m] = (v: any) => (gravados.push({ tabela, acao: m, v }), q);
     return q;
   };
@@ -51,14 +53,15 @@ describe("Base em campos", () => {
     expect(camposQueFaltam(Object.fromEntries(CAMPOS_DA_BASE.map((c) => [c.chave, "x"])))).toEqual([]);
     expect(new Set(CAMPOS_DA_BASE.map((c) => c.chave)).size).toBe(CAMPOS_DA_BASE.length);
   });
-  it("aba antiga salva depois não apaga dúvida ensinada no meio", () => {
-    const noBanco = juntarDuvida("Pergunta: a\nResposta: b", "Tem wifi?", "Tem.");
-    expect(manterDuvidasNovas({ duvidas: "Pergunta: a\nResposta: B!" }, "Pergunta: a\r\nResposta: b", noBanco).duvidas).toBe(
-      "Pergunta: a\nResposta: B!\n\nPergunta: Tem wifi?\nResposta: Tem."
-    );
-    expect(manterDuvidasNovas({}, "", "Pergunta: a\nResposta: b").duvidas).toBe("Pergunta: a\nResposta: b");
+  it("aba antiga salva depois não apaga o que entrou no meio", () => {
+    const antes = { duvidas: "Pergunta: a\nResposta: b", pagamento: "Não sabemos.", contato: "1" };
+    const banco = { duvidas: juntarDuvida(antes.duvidas, "Tem wifi?", "Tem."), pagamento: "Aceitamos Pix.", contato: "1" };
+    // Só o contato foi mexido na aba: o resto fica como está no banco.
+    expect(juntarEdicao({ ...antes, contato: "2" }, antes, banco)).toEqual({ ...banco, contato: "2" });
+    // Mexeu nas dúvidas também: as duas mudanças ficam.
+    expect(juntarEdicao({ ...antes, duvidas: "Pergunta: a\nResposta: B!" }, antes, banco).duvidas).toBe("Pergunta: a\nResposta: B!\n\nPergunta: Tem wifi?\nResposta: Tem.");
     // Apagou de propósito, sem nada novo no banco: continua apagado.
-    expect(manterDuvidasNovas({}, noBanco, noBanco)).toEqual({});
+    expect(juntarEdicao({}, antes, antes)).toEqual({});
   });
   it("Muse só mexe em campo que existe", () => {
     expect(validarCampos({ base_ficha: { pagamento: "Pix", contato: "" } }).ok).toBe(true);
@@ -145,5 +148,58 @@ describe("Relatório que mostra o resultado", () => {
     const r: any = { totalDias: 7, totalAtendimentos: 1, totalRespondidas: 4, respondidasForaDoHorario: 1, reservaHabilitada: true, totalReservas: 1, totalPessoasReservas: 6 };
     expect(resumirResultado(r)).toBe("Nos últimos 7 dias, o atendimento automático conversou com 1 pessoa e respondeu 4 mensagens. De cada 100 mensagens respondidas, 25 chegaram à noite, cedo ou no fim de semana. Entrou 1 reserva, para 6 pessoas.");
     expect(resumirResultado({ ...r, reservaHabilitada: false, respondidasForaDoHorario: 0 })).not.toContain("reserva,");
+  });
+});
+
+describe("Dúvidas que o dono responde", () => {
+  beforeEach(() => geminiJson.mockReset());
+  const VELHO = "Não temos essa informação aqui.";
+  const ficha = { pagamento: `Pix.\n${VELHO}` };
+
+  it("revisão não pode inventar, trocar nem perder número ou link", () => {
+    const r = (texto: string, resposta: string) => conferirRevisao({ campo: "precos", texto }, "Quanto é o rodízio?", resposta, {});
+    expect(r("O rodízio custa R$ 99.", "é 99 reais")).toEqual({ campo: "precos", texto: "O rodízio custa R$ 99.", sai: null, alerta: null });
+    expect(r("O rodízio custa R$ 89.", "é 99 reais").texto).toBe("é 99 reais");
+    expect(r("Consulte o valor.", "é 99 reais").alerta).toContain("número");
+    expect(r("Veja em https://outro.com", "ve no site").alerta).toBeTruthy();
+    expect(conferirRevisao(undefined, "p", "sim", {})).toMatchObject({ campo: "duvidas", texto: "sim" });
+    expect(conferirRevisao({ campo: "senha", texto: "Sim." }, "p", "sim", {}).campo).toBe("duvidas");
+  });
+  it("só tira da base trecho que existe mesmo no campo", () => {
+    expect(conferirRevisao({ campo: "pagamento", texto: "Aceitamos VR.", sai: VELHO }, "VR?", "sim", ficha).sai).toBe(VELHO);
+    expect(conferirRevisao({ campo: "pagamento", texto: "Aceitamos VR.", sai: "outra coisa" }, "VR?", "sim", ficha).sai).toBeNull();
+    expect(encaixarNaFicha(ficha, "VR?", { campo: "pagamento", texto: "Aceitamos VR.", sai: VELHO })).toEqual({ pagamento: "Pix.\nAceitamos VR." });
+    expect(encaixarNaFicha(ficha, "Tem wifi?", { campo: "duvidas", texto: "Tem.", sai: null }).duvidas).toBe("Pergunta: Tem wifi?\nResposta: Tem.");
+  });
+  it("tira telefone, e-mail e @ da pergunta", () => {
+    expect(semDadosPessoais("Sou @fulano.x (17) 99999-0000 a@b.com e quero saber: abre dia 31/12/2026?")).toBe("Sou e quero saber: abre dia 31/12/2026?");
+  });
+  it("prepara as perguntas juntando as repetidas, e ignora número que não existe", async () => {
+    const at = (id: string, m: string) => ({ id, mensagem_recebida: m, resposta_enviada: "não sei te dizer", criado_em: "2026-12-30T10:00:00Z" });
+    const b = banco({ chatbot_accounts: { shoppinghub: false }, chatbot_atendimentos: [at("1", "aceita vr"), at("2", "passa vale refeição?"), at("3", "fofoca boa")] });
+    geminiJson.mockResolvedValue([{ pergunta: "Vocês aceitam vale-refeição?", numeros: [1, 2, 99] }, { pergunta: "Repetida", numeros: [2] }]);
+    expect(await prepararPerguntas(b, "c")).toBe(1);
+    expect(b.gravados[0].v).toEqual([{ account_id: "c", pergunta: "Vocês aceitam vale-refeição?", atendimento_ids: ["1", "2"] }]);
+    geminiJson.mockResolvedValue(null);
+    await expect(prepararPerguntas(b, "c")).rejects.toThrow("Tente de novo");
+    await expect(prepararPerguntas(banco({ chatbot_accounts: { shoppinghub: true } }), "c")).rejects.toThrow("não usa a base");
+  });
+  it("resposta do dono fica salva mesmo se a revisão falhar", async () => {
+    const b = banco({ chatbot_duvidas_dono: [{ id: "p1", pergunta: "VR?", atendimento_ids: ["1"], resposta: null, revisao: null }] });
+    expect(await receberRespostas(b, "c", { p1: " sim ", intruso: "x" })).toBe(1);
+    expect(b.gravados).toHaveLength(1);
+    expect(b.gravados[0].v).toMatchObject({ resposta: "sim", revisao: null });
+    expect(await receberRespostas(b, "c", { p1: "  " })).toBe(0);
+  });
+  it("aprovar escreve no campo certo e tira a dúvida da lista", async () => {
+    const b = banco({
+      chatbot_duvidas_dono: [{ id: "p1", pergunta: "VR?", atendimento_ids: ["1"], resposta: "sim", revisao: { campo: "pagamento", texto: "x", sai: VELHO, alerta: null } }],
+      chatbot_account_settings: { base_ficha: ficha },
+      chatbot_atendimentos: [{ id: "1" }],
+    });
+    expect(await aprovarRespostas(b, "c", [{ id: "p1", campo: "pagamento", texto: "Aceitamos VR.", tirar: true }])).toBe(1);
+    expect(b.gravados.find((g: any) => g.tabela === "chatbot_account_settings").v.base_ficha).toEqual({ pagamento: "Pix.\nAceitamos VR." });
+    expect(b.gravados.find((g: any) => g.tabela === "chatbot_perguntas_resolvidas").v).toEqual([{ atendimento_id: "1", account_id: "c" }]);
+    await expect(aprovarRespostas(b, "c", [])).rejects.toThrow("Marque");
   });
 });

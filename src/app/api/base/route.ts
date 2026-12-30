@@ -3,6 +3,9 @@ import { criarClienteAdmin } from "@/lib/supabase/admin";
 import { fichaDoFormulario } from "@/lib/baseDoBot";
 import { aplicarCadastro, COLUNAS_DO_CADASTRO, criarCadastro, type Cadastro } from "@/lib/cadastros";
 import { dispensarDuvida, ensinarResposta } from "@/lib/duvidasDoBot";
+import { aprovarRespostas, descartarPergunta, garantirLink, prepararPerguntas, revisarRespostas } from "@/lib/duvidasDoDono";
+
+export const maxDuration = 60;
 
 /** Ações das telas Dúvidas e Novo cliente. Exige login do painel (middleware). */
 export async function POST(request: NextRequest) {
@@ -16,6 +19,20 @@ export async function POST(request: NextRequest) {
   let voltar = "/contas/novos";
 
   try {
+    if (campo("descartar") || ["preparar_perguntas", "renovar_link", "revisar_respostas", "aprovar_respostas"].includes(acao)) {
+      voltar = `/contas/${conta}/gemini/duvidas`;
+      if (campo("descartar")) await descartarPergunta(admin, conta, campo("descartar"));
+      else if (acao === "preparar_perguntas") return await prepararPerguntas(admin, conta).then(() => ir(`${voltar}?preparadas=1`));
+      else if (acao === "renovar_link") await garantirLink(admin, conta);
+      else if (acao === "revisar_respostas") await revisarRespostas(admin, conta);
+      else {
+        const marcadas = f.getAll("resposta_id").map(String).filter((id) => f.has(`usar_${id}`));
+        await aprovarRespostas(admin, conta, marcadas.map((id) => ({ id, campo: campo(`campo_${id}`), texto: campo(`texto_${id}`), tirar: f.has(`tirar_${id}`) })));
+        return ir(`${voltar}?ensinado=1`);
+      }
+      return ir(voltar);
+    }
+
     if (acao === "ensinar" || acao === "dispensar") {
       voltar = `/contas/${conta}/gemini/duvidas`;
       if (acao === "ensinar") await ensinarResposta(admin, conta, campo("pergunta"), campo("resposta"));

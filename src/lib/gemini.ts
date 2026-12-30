@@ -144,3 +144,31 @@ export async function detectarReclamacao(mensagemDoCliente: string): Promise<boo
     return false;
   }
 }
+
+/** Tarefa interna (preparar pergunta, revisar resposta): devolve JSON, ou null em qualquer falha. */
+export async function gerarJsonComGemini(instrucoes: string, entrada: unknown, prazoMs: number): Promise<unknown> {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) return null;
+  try {
+    const resposta = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${apiKey}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        system_instruction: { parts: [{ text: instrucoes }] },
+        contents: [{ role: "user", parts: [{ text: JSON.stringify(entrada) }] }],
+        generationConfig: { responseMimeType: "application/json", temperature: 0.2 },
+      }),
+      cache: "no-store",
+      signal: AbortSignal.timeout(prazoMs),
+    });
+    if (!resposta.ok) {
+      console.error(`Falha na tarefa interna do Gemini (status ${resposta.status}):`, (await resposta.text().catch(() => "")).slice(0, 500));
+      return null;
+    }
+    const partes: any[] = (await resposta.json())?.candidates?.[0]?.content?.parts ?? [];
+    return JSON.parse(partes.filter((p) => !p?.thought && typeof p?.text === "string").map((p) => p.text).join(""));
+  } catch (erro) {
+    console.error("Falha na tarefa interna do Gemini:", erro instanceof Error ? erro.name : "erro");
+    return null;
+  }
+}

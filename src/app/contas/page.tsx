@@ -288,8 +288,9 @@ export default async function ContasPage({
   // cada uma só precisa da lista de contas, nenhuma depende do resultado da outra. Antes
   // rodavam uma atrás da outra (cada uma esperando a anterior terminar); agora rodam ao mesmo
   // tempo, então o tempo total de espera vira "a mais lenta delas", não "a soma de todas".
-  const [{ count: cadastrosParaConferir }, { data: atendimentosDeHoje }, fotosAtualizadas, { data: configsDeServico }] = await Promise.all([
+  const [{ count: cadastrosParaConferir }, { data: respostasDeDonos }, { data: atendimentosDeHoje }, fotosAtualizadas, { data: configsDeServico }] = await Promise.all([
     admin.from("chatbot_cadastros").select("id", { count: "exact", head: true }).not("enviado_em", "is", null).is("aplicado_em", null),
+    admin.from("chatbot_duvidas_dono").select("account_id").not("respondida_em", "is", null).is("encerrada_em", null),
     idsDasContas.length > 0
       ? admin
           .from("chatbot_atendimentos")
@@ -450,6 +451,20 @@ export default async function ContasPage({
           <BotaoSair />
         </div>
       </div>
+
+      {(contas ?? []).map((conta) => {
+        const total = (respostasDeDonos ?? []).filter((r) => r.account_id === conta.id).length;
+        return total > 0 && (
+          <a
+            key={conta.id}
+            href={`/contas/${conta.id}/gemini/duvidas`}
+            className="mt-4 flex items-center justify-between gap-3 rounded-xl border border-amber-400/30 bg-amber-400/10 px-4 py-3 text-sm text-amber-100 transition hover:bg-amber-400/20"
+          >
+            <span className="min-w-0">{conta.page_name}: o dono respondeu {total === 1 ? "1 dúvida" : `${total} dúvidas`}</span>
+            <span className="shrink-0 font-semibold">Aprovar</span>
+          </a>
+        );
+      })}
 
       {searchParams.conectada && (
         <div className="mt-4 rounded-lg border border-green-900 bg-green-950 px-4 py-2 text-sm text-green-300">
