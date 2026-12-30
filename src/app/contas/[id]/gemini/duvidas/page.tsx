@@ -1,6 +1,6 @@
 import { criarClienteAdmin } from "@/lib/supabase/admin";
-import { CAMPOS_DA_BASE } from "@/lib/baseDoBot";
-import { linkDasDuvidas, situacaoDasDuvidas } from "@/lib/duvidasDoDono";
+import { CAMPOS_DA_BASE, type Cliente } from "@/lib/baseDoBot";
+import { clientesDasPerguntas, linkDasDuvidas, situacaoDasDuvidas } from "@/lib/duvidasDoDono";
 import { BotaoCopiar } from "@/app/contas/BotaoCopiar";
 import { BotaoDeEnvio } from "@/app/contas/BotaoDeEnvio";
 import {
@@ -16,6 +16,30 @@ const CLASSE_BOTAO_CHEIO = "rounded-xl bg-indigo-500 px-5 py-3 text-sm font-semi
 const dia = (iso: string) => new Intl.DateTimeFormat("pt-BR", { timeZone: "America/Sao_Paulo", day: "2-digit", month: "2-digit" }).format(new Date(iso));
 const plural = (n: number, um: string, varios: string) => `${n} ${n === 1 ? um : varios}`;
 
+/** Quem perguntou. O @ abre o perfil no Instagram. */
+function Clientes({ clientes }: { clientes: Cliente[] | undefined }) {
+  if (!clientes?.length) return null;
+  return (
+    <p className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-[13px]">
+      {clientes.map((c) =>
+        c.username ? (
+          <a
+            key={c.username}
+            href={`https://www.instagram.com/${encodeURIComponent(c.username)}/`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="break-all py-0.5 text-indigo-300 underline-offset-2 hover:underline"
+          >
+            @{c.username}
+          </a>
+        ) : (
+          <span key={c.nome} className="py-0.5 text-neutral-400">{c.nome}</span>
+        )
+      )}
+    </p>
+  );
+}
+
 export default async function DuvidasPage({
   params,
   searchParams,
@@ -23,7 +47,10 @@ export default async function DuvidasPage({
   params: { id: string };
   searchParams: { erro?: string; ensinado?: string; preparadas?: string };
 }) {
-  const { abertas, esperando, paraAprovar, token } = await situacaoDasDuvidas(criarClienteAdmin(), params.id);
+  const admin = criarClienteAdmin();
+  const { abertas, esperando, paraAprovar, token } = await situacaoDasDuvidas(admin, params.id);
+  // Se a busca dos nomes falhar, a tela abre sem eles.
+  const clientes = await clientesDasPerguntas(admin, params.id, [...esperando, ...paraAprovar]).catch(() => new Map<string, Cliente[]>());
   const semRevisao = paraAprovar.some((p) => !p.revisao);
 
   return (
@@ -50,6 +77,7 @@ export default async function DuvidasPage({
                     <input type="checkbox" name={`usar_${p.id}`} defaultChecked={Boolean(r && !r.alerta)} className={`${CLASSE_CHECKBOX} mt-0.5 shrink-0`} />
                     {p.pergunta}
                   </label>
+                  <Clientes clientes={clientes.get(p.id)} />
                   <p className="mt-2 whitespace-pre-wrap break-words border-l-2 border-white/10 pl-3 text-sm text-neutral-400">{p.resposta}</p>
                   {(r?.alerta || !r) && (
                     <p className="mt-2 text-sm text-amber-300">{r?.alerta ?? "Ainda sem revisão. O texto abaixo está como o dono escreveu."}</p>
@@ -92,14 +120,15 @@ export default async function DuvidasPage({
             </p>
           ) : (
             <>
-              <p className="mt-1 text-[13px] leading-snug text-neutral-400">{plural(esperando.length, "pergunta esperando", "perguntas esperando")} o dono. Tire o que não quiser que ele veja.</p>
+              <p className="mt-1 text-[13px] leading-snug text-neutral-400">{plural(esperando.length, "pergunta esperando", "perguntas esperando")} o dono. Tire o que não quiser que ele veja. O dono não vê quem perguntou.</p>
               <ul className="mt-2 divide-y divide-white/10">
                 {esperando.map((p) => (
                   <li key={p.id} className="flex items-center justify-between gap-3 py-1.5">
-                    <span className="min-w-0 break-words text-sm text-neutral-200">
+                    <div className="min-w-0 break-words text-sm text-neutral-200">
                       {p.pergunta}
                       {p.atendimento_ids.length > 1 && <span className="text-neutral-500"> ({p.atendimento_ids.length} vezes)</span>}
-                    </span>
+                      <Clientes clientes={clientes.get(p.id)} />
+                    </div>
                     <button name="descartar" value={p.id} aria-label={`Tirar: ${p.pergunta}`} className={`${CLASSE_BOTAO_DISCRETO} shrink-0`}>Tirar</button>
                   </li>
                 ))}
@@ -151,6 +180,7 @@ export default async function DuvidasPage({
           <p className="mt-1 text-xs text-neutral-500">
             {dia(d.ultimaEm)}{d.ids.length > 1 && `, perguntado ${d.ids.length} vezes`}
           </p>
+          <Clientes clientes={d.clientes} />
           <p className="mt-3 line-clamp-3 border-l-2 border-white/10 pl-3 text-sm text-neutral-400">{d.resposta}</p>
           <label className={`${CLASSE_RÓTULO} mt-4 block`}>
             Pergunta, sem dados do cliente

@@ -84,6 +84,14 @@ describe("Dúvidas que o bot não soube", () => {
   });
 });
 
+describe("Quem perguntou", () => {
+  it("mostra cada cliente uma vez, com o @ quando tem", () => {
+    const l = (id: string, cliente_nome: string | null, cliente_username: string | null) => ({ id, mensagem_recebida: "Aceita VR?", resposta_enviada: "não sei te dizer", criado_em: "x", cliente_nome, cliente_username });
+    const [d] = agruparDuvidas([l("1", "Ana", "ana.teste"), l("2", "Ana", "@ana.teste"), l("3", "Bia", null), l("4", null, null)]);
+    expect(d.clientes).toEqual([{ nome: "Ana", username: "ana.teste" }, { nome: "Bia", username: null }]);
+  });
+});
+
 describe("Conversa de teste", () => {
   beforeEach(() => gemini.mockClear());
   const config = { reserva_habilitada: true, palavra_chave_reserva: "reserva", base_ficha: { pagamento: "Pix e VR" }, base_conhecimento: "Desde 2005", tom_de_voz: "Leve", guardrails: "" };
@@ -175,10 +183,11 @@ describe("Dúvidas que o dono responde", () => {
     expect(semDadosPessoais("Sou @fulano.x (17) 99999-0000 a@b.com e quero saber: abre dia 31/12/2026?")).toBe("Sou e quero saber: abre dia 31/12/2026?");
   });
   it("prepara as perguntas juntando as repetidas, e ignora número que não existe", async () => {
-    const at = (id: string, m: string) => ({ id, mensagem_recebida: m, resposta_enviada: "não sei te dizer", criado_em: "2026-12-30T10:00:00Z" });
+    const at = (id: string, m: string) => ({ id, mensagem_recebida: m, resposta_enviada: "não sei te dizer", criado_em: "2026-12-30T10:00:00Z", cliente_nome: "cliente_segredo", cliente_username: "cliente_segredo" });
     const b = banco({ chatbot_accounts: { shoppinghub: false }, chatbot_atendimentos: [at("1", "aceita vr"), at("2", "passa vale refeição?"), at("3", "fofoca boa")] });
     geminiJson.mockResolvedValue([{ pergunta: "Vocês aceitam vale-refeição?", numeros: [1, 2, 99] }, { pergunta: "Repetida", numeros: [2] }]);
     expect(await prepararPerguntas(b, "c")).toBe(1);
+    expect(JSON.stringify(geminiJson.mock.calls[0])).not.toContain("cliente_segredo");
     expect(b.gravados[0].v).toEqual([{ account_id: "c", pergunta: "Vocês aceitam vale-refeição?", atendimento_ids: ["1", "2"] }]);
     geminiJson.mockResolvedValue(null);
     await expect(prepararPerguntas(b, "c")).rejects.toThrow("Tente de novo");

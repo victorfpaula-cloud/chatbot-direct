@@ -8,7 +8,7 @@ export async function buscarDuvidasAbertas(admin: Admin, contaId: string): Promi
   const [{ data, error }, { data: resolvidas, error: erroNasResolvidas }] = await Promise.all([
     admin
       .from("chatbot_atendimentos")
-      .select("id, mensagem_recebida, resposta_enviada, criado_em")
+      .select("id, mensagem_recebida, resposta_enviada, criado_em, cliente_nome, cliente_username")
       .eq("account_id", contaId)
       .eq("tipo_resposta", "gemini")
       .or(TRECHOS_DE_NAO_SEI.map((t) => `resposta_enviada.ilike."%${t}%"`).join(","))

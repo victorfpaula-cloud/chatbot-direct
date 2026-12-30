@@ -1,6 +1,6 @@
 import crypto from "crypto";
 import type { criarClienteAdmin } from "@/lib/supabase/admin";
-import { CAMPOS_DA_BASE, juntarDuvida, limparFicha, montarTextoDaBase, type FichaDaBase } from "@/lib/baseDoBot";
+import { CAMPOS_DA_BASE, clientesSemRepetir, type Cliente, juntarDuvida, limparFicha, montarTextoDaBase, type FichaDaBase } from "@/lib/baseDoBot";
 import { hojeEmSaoPauloISO, nomeDoDia } from "@/lib/datas";
 import { buscarDuvidasAbertas, dispensarDuvida } from "@/lib/duvidasDoBot";
 import { gerarJsonComGemini } from "@/lib/gemini";
@@ -43,6 +43,15 @@ export async function situacaoDasDuvidas(admin: Admin, contaId: string) {
     paraAprovar: doDono.filter((p) => p.respondida_em),
     token: link && new Date(link.expira_em).getTime() > Date.now() ? (link.token as string) : null,
   };
+}
+
+/** Quem fez cada pergunta que já foi preparada para o dono, pelo id da pergunta. Só para o painel. */
+export async function clientesDasPerguntas(admin: Admin, contaId: string, perguntas: PerguntaDoDono[]): Promise<Map<string, Cliente[]>> {
+  const ids = perguntas.flatMap((p) => p.atendimento_ids);
+  if (ids.length === 0) return new Map();
+  const linhas =
+    conferir(await admin.from("chatbot_atendimentos").select("id, cliente_nome, cliente_username").eq("account_id", contaId).in("id", ids.slice(0, 300))) ?? [];
+  return new Map(perguntas.map((p) => [p.id, clientesSemRepetir(linhas.filter((l) => p.atendimento_ids.includes(l.id)))]));
 }
 
 // ---------- 1. preparar as perguntas ----------

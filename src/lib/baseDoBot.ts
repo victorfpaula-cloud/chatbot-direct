@@ -124,20 +124,35 @@ export function naoSoubeResponder(resposta: string | null | undefined): boolean 
 }
 
 const simples = (t: string) => t.toLowerCase().normalize("NFD").replace(/\p{Diacritic}/gu, "").replace(/[^a-z0-9]+/g, " ").trim();
-export type DuvidaAberta = { ids: string[]; pergunta: string; resposta: string; ultimaEm: string };
+export type Cliente = { nome: string | null; username: string | null };
+export type DuvidaAberta = { ids: string[]; pergunta: string; resposta: string; ultimaEm: string; clientes: Cliente[] };
+type LinhaComCliente = { cliente_nome?: string | null; cliente_username?: string | null };
+
+/** Quem perguntou, uma vez cada. Só para o painel: nunca vai para o link do dono nem para o Gemini. */
+export function clientesSemRepetir(linhas: LinhaComCliente[]): Cliente[] {
+  const vistos = new Map<string, Cliente>();
+  for (const l of linhas) {
+    const cliente = { nome: l.cliente_nome?.trim() || null, username: l.cliente_username?.trim().replace(/^@/, "") || null };
+    const chave = cliente.username ?? cliente.nome;
+    if (chave && !vistos.has(chave)) vistos.set(chave, cliente);
+  }
+  return [...vistos.values()];
+}
 
 /** Junta perguntas iguais e tira o que não é pergunta de verdade (botão, link, número solto). */
-export function agruparDuvidas(linhas: { id: string; mensagem_recebida: string | null; resposta_enviada: string | null; criado_em: string }[]): DuvidaAberta[] {
+export function agruparDuvidas(linhas: ({ id: string; mensagem_recebida: string | null; resposta_enviada: string | null; criado_em: string } & LinhaComCliente)[]): DuvidaAberta[] {
   const grupos = new Map<string, DuvidaAberta>();
+  const linhasDoGrupo = new Map<string, LinhaComCliente[]>();
   for (const l of linhas) {
     const pergunta = (l.mensagem_recebida ?? "").trim();
     const chave = simples(pergunta.replace(/https?:\/\/\S+/g, ""));
     if (pergunta.startsWith("[botão]") || !/[a-z]{3}/.test(chave) || !naoSoubeResponder(l.resposta_enviada)) continue;
+    linhasDoGrupo.set(chave, [...(linhasDoGrupo.get(chave) ?? []), l]);
     const grupo = grupos.get(chave);
     if (grupo) grupo.ids.push(l.id);
-    else grupos.set(chave, { ids: [l.id], pergunta, resposta: l.resposta_enviada!, ultimaEm: l.criado_em });
+    else grupos.set(chave, { ids: [l.id], pergunta, resposta: l.resposta_enviada!, ultimaEm: l.criado_em, clientes: [] });
   }
-  return [...grupos.values()];
+  return [...grupos].map(([chave, g]) => ({ ...g, clientes: clientesSemRepetir(linhasDoGrupo.get(chave)!) }));
 }
 
 // ---------- conta nova já nasce com jeito e regras ----------
