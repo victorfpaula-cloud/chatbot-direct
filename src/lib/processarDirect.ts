@@ -1,6 +1,6 @@
 import { criarClienteAdmin } from "@/lib/supabase/admin";
-import { buscarPerfilDoCliente, enviarMensagemDirect, mostrarDigitando } from "@/lib/metaMessaging";
-import { decidirEResponder, PAUSA_POR_INTERVENCAO_HUMANA_MS, type MidiaRecebida } from "@/lib/respostaAutomatica";
+import { buscarPerfilDoCliente, enviarMensagemDirect } from "@/lib/metaMessaging";
+import { decidirEResponder, type MidiaRecebida } from "@/lib/respostaAutomatica";
 import { registrarAtendimento } from "@/lib/atendimentos";
 import { anotandoRespostas } from "@/lib/respostasEnviadas";
 import { contaTemIgnorados, usernameEstaIgnorado } from "@/lib/ignorados";
@@ -153,18 +153,6 @@ export async function processarEventoDeMensagem(admin: Admin, evento: any, fila?
       return;
     }
 
-    // Alguém da equipe do shopping respondeu à mão há menos de 24h: o bot não fala por cima (igual
-    // às outras contas). Erro na consulta conta como "sem pausa".
-    const { data: pausa } = await admin
-      .from("chatbot_direct_pausas")
-      .select("pausado_em")
-      .eq("account_id", conta.id)
-      .eq("cliente_instagram_scoped_id", idDoCliente)
-      .gte("pausado_em", new Date(Date.now() - PAUSA_POR_INTERVENCAO_HUMANA_MS).toISOString())
-      .maybeSingle();
-    if (pausa) return;
-
-    void mostrarDigitando(conta.access_token, idDoCliente);
     const perfil = await buscarPerfilDoCliente(conta.access_token, idDoCliente);
     const respostaFinal = await encaminharMensagemPraShoppingHub({
       instagramUserId: idDaContaRecebendo,
@@ -174,7 +162,7 @@ export async function processarEventoDeMensagem(admin: Admin, evento: any, fila?
       nome: perfil.nome,
     });
 
-    if (respostaFinal) await enviarMensagemDirect(conta.access_token, idDoCliente, respostaFinal);
+    await enviarMensagemDirect(conta.access_token, idDoCliente, respostaFinal);
     return;
   }
 

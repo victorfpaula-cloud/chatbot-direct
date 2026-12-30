@@ -52,7 +52,7 @@ export async function encaminharMensagemPraShoppingHub(opts: {
   texto: string;
   username: string | null;
   nome: string | null;
-}): Promise<string | null> {
+}): Promise<string> {
   const resposta = await fetch(`${BASE_URL}/api/bridge/chatbot-direct/mensagem`, {
     method: "POST",
     headers: { "Content-Type": "application/json", "x-bridge-secret": segredoCompartilhado() },
@@ -72,9 +72,6 @@ export async function encaminharMensagemPraShoppingHub(opts: {
     console.error(`Falha ao encaminhar mensagem pro ShoppingHub (status ${resposta.status}):`, dados);
     return RESPOSTA_DE_FALLBACK;
   }
-
-  // Lojista autorizado: o ShoppingHub não responde. Sem isso ele recebia o aviso de problema técnico.
-  if (dados?.ignorado) return null;
 
   return dados?.resposta ?? RESPOSTA_DE_FALLBACK;
 }
