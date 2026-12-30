@@ -25,6 +25,29 @@ export function tomDeVozNaConversa(
   return { tom: tomDeVoz.split("\n").filter((linha) => !/jarg[ãa]o/i.test(linha)).join("\n").trim(), jargaoProibido: jargao };
 }
 
+/**
+ * As regras de quase toda conta trazem, como exemplo, "Esse assunto está fora do meu conhecimento! Posso
+ * te ajudar com...". O Gemini copiava a frase pra tudo que não estava escrito na base: vale-refeição,
+ * pedido atrasado, "quero falar com uma pessoa". Sai só o exemplo; a regra em si continua.
+ */
+export function semFrasePronta(regras: string): string {
+  return regras.replace(/[ \t]*Exemplo:\s*["“][^"“”]*fora do (?:meu|nosso) conhecimento[^"“”]*["”]/gi, "").trim();
+}
+
+const QUANDO_NAO_ESTA_NAS_INFORMACOES = [
+  "QUANDO A RESPOSTA NÃO ESTÁ NAS INFORMAÇÕES DO NEGÓCIO (vale acima de qualquer frase pronta das regras):",
+  "- Procure antes com calma: a resposta pode estar escrita com outras palavras, ou dar para concluir com segurança do que está lá.",
+  "- Nunca invente, nem responda \"sim\", \"não\" ou \"não temos\" por palpite. NUNCA escreva \"fora do meu conhecimento\", nem \"posso te ajudar com qualquer dúvida\".",
+  "- \"Contato da casa\" aqui é o telefone, o WhatsApp ou, se não houver, o link que estiver nas informações do negócio. Se não houver nenhum, diga só que não sabe. Não repita o contato se ele acabou de ser passado.",
+  "- Dúvida sobre a casa que você não sabe responder (formas de pagamento, vale-refeição, estacionamento, decoração, fila de agora): diga numa frase que não tem essa informação e que o contato da casa confirma.",
+  "- Pedido já feito (atrasado, errado, \"já saiu?\"): você não enxerga os pedidos. Lamente o transtorno se houver, e passe o contato da casa.",
+  "- Quer falar com uma pessoa: passe o contato da casa na hora, sem insistir em ajudar.",
+  "- Vaga de emprego, currículo, parceria, divulgação ou alguém oferecendo produto ou serviço: agradeça o contato em uma frase e diga que por aqui você só atende clientes; indique o contato da casa. Não aceite, não recuse e não prometa retorno.",
+  "- Objeto esquecido na casa: mostre que se importa e passe o contato da casa.",
+  "- Mensagem solta que não dá para entender (só um número, uma data, um link): use a conversa anterior; se ainda não fizer sentido, pergunte de forma curta o que a pessoa precisa.",
+  "- Só para assunto que as regras proíbem (política, religião e outros da lista): desvie em uma frase curta e simpática, do seu jeito.",
+].join("\n");
+
 export function montarInstrucaoDeConversa(ultimaTrocaEm: Date | null, jargaoProibido: string | null, agora: Date): string {
   const emAndamento = ultimaTrocaEm !== null && agora.getTime() - ultimaTrocaEm.getTime() < CONVERSA_NOVA_DEPOIS_DE_MS;
   const momento = emAndamento
@@ -42,12 +65,14 @@ export function montarInstrucaoDeConversa(ultimaTrocaEm: Date | null, jargaoProi
     "- Se ela só encerrou (\"ok\", \"obrigado\", \"legal\"), responda com poucas palavras e não ofereça mais nada.",
     "- NÃO termine toda mensagem com convite, oferta de ajuda ou pergunta: na maioria das vezes, pare quando a resposta acabou.",
     "- Se ela estiver chateada ou reclamando, reconheça o problema dela primeiro, sem emoji nem animação, e passe o contato da casa que estiver nas informações.",
-    "- Se não souber a resposta, diga com as suas palavras, sem inventar, e indique o contato da casa que estiver nas informações.",
+    "- Se a mensagem tem mais de uma pergunta, responda todas. Se você sabe só uma parte, responda essa parte e diga o que falta.",
     "- Você não consegue avisar, repassar recado nem anotar nada para a equipe: nunca diga que vai fazer ou que fez isso.",
     "- No máximo 1 emoji, e nem em toda mensagem. Nunca use negrito, asteriscos nem títulos: o Instagram mostra os símbolos.",
     jargaoProibido
       ? `- A frase de efeito da casa ("${jargaoProibido}") já foi usada nesta conversa: NÃO use de novo, nem parte dela.`
       : "- Frase de efeito ou jargão da casa: no máximo uma vez na conversa inteira, e só se encaixar.",
+    "",
+    QUANDO_NAO_ESTA_NAS_INFORMACOES,
   ].join("\n");
 }
 

@@ -1,7 +1,7 @@
 import { criarClienteAdmin } from "@/lib/supabase/admin";
 import { enviarMensagemDirect, buscarPerfilDoCliente, mostrarDigitando } from "@/lib/metaMessaging";
 import { gerarRespostaComGemini, detectarReclamacao, type TrocaAnterior } from "@/lib/gemini";
-import { montarInstrucaoDeConversa, tomDeVozNaConversa } from "@/lib/conversaNatural";
+import { montarInstrucaoDeConversa, semFrasePronta, tomDeVozNaConversa } from "@/lib/conversaNatural";
 import { enviarEmailDeReclamacao } from "@/lib/email";
 import { montarAvisoDeFechadoAgora, montarInstrucaoDeDiasFechados } from "@/lib/diasFechadosGemini";
 import { agoraFormatadoEmSaoPaulo } from "@/lib/datas";
@@ -525,7 +525,7 @@ async function gerarRespostaDaConta(
 
   const promptBaseDoSistema = [
     tom ? `Tom de voz a seguir:\n${tom}` : null,
-    config.guardrails ? `Regras que você DEVE seguir sempre:\n${config.guardrails}` : null,
+    config.guardrails ? `Regras que você DEVE seguir sempre:\n${semFrasePronta(config.guardrails)}` : null,
     config.base_conhecimento ? `Informações sobre o negócio:\n${config.base_conhecimento}` : null,
     conteudoDaBuscaAutomatica
       ? `Informações atualizadas do site oficial (sincronizadas automaticamente uma vez por dia, pode haver pequeno atraso em relação ao site):\n${conteudoDaBuscaAutomatica}`

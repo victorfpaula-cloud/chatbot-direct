@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { montarInstrucaoDeConversa, tirarFormatacao, tomDeVozNaConversa } from "../conversaNatural";
+import { montarInstrucaoDeConversa, semFrasePronta, tirarFormatacao, tomDeVozNaConversa } from "../conversaNatural";
 
 const TOM = "Jovem e leve.\r\n\r\nNosso jargão é: A melhor mesa do bairro. (Use as vezes que possível sem exagerar)\r\nSem formalidade.";
 
@@ -28,5 +28,17 @@ describe("conversa natural", () => {
     expect(tirarFormatacao("- **Individual:** R$ 145\n# Bolos\n* Casal")).toBe("- Individual: R$ 145\nBolos\n- Casal");
     const intacto = "Promoção *hoje*, 2 * 3 = 6\n---\nhttps://x.com/a_b?c=1#d";
     expect(tirarFormatacao(intacto)).toBe(intacto);
+  });
+  it("tira das regras só o exemplo de frase pronta", () => {
+    const antes = "Redirecione com simpatia. \r\nExemplo: \"Boa pergunta, mas esse assunto esta fora do meu conhecimento! 😄 \r\nPosso te ajudar. É só falar!\"\r\n\r\nNUNCA anote pedidos.";
+    const depois = semFrasePronta(antes);
+    expect(depois).not.toMatch(/conhecimento|Exemplo/);
+    expect(depois).toMatch(/^Redirecione com simpatia\.[\s\S]*NUNCA anote pedidos\.$/);
+    const outras = "Exemplo: \"Oi, tudo bem?\"\nNunca fale de política.";
+    expect(semFrasePronta(outras)).toBe(outras);
+  });
+  it("ensina o que fazer quando a informação não existe", () => {
+    const texto = montarInstrucaoDeConversa(null, null, new Date());
+    for (const trecho of ["formas de pagamento", "Pedido já feito", "falar com uma pessoa", "Nunca invente"]) expect(texto).toContain(trecho);
   });
 });
