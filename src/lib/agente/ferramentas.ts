@@ -1,3 +1,6 @@
+import { CAMPOS_DA_BASE, limparFicha } from "@/lib/baseDoBot";
+import { COLUNAS_DO_CADASTRO, criarCadastro, linkDoCadastro, type Cadastro } from "@/lib/cadastros";
+import { buscarDuvidasAbertas, dispensarDuvida, ensinarResposta } from "@/lib/duvidasDoBot";
 import type { criarClienteAdmin } from "@/lib/supabase/admin";
 import { gerarHashDeSenha } from "@/lib/funcionarios";
 import {
@@ -34,7 +37,7 @@ const COLUNAS_PUBLICAS_DA_CONTA =
 // carimbos de "último envio/sincronização/erro") ninguém mexe por aqui.
 const T = { texto: "string", bool: "boolean", int: "number", json: "object" } as const;
 const CAMPOS_EDITAVEIS: Record<string, keyof typeof T> = {
-  base_conhecimento: "texto", tom_de_voz: "texto", guardrails: "texto",
+  base_ficha: "json", base_conhecimento: "texto", tom_de_voz: "texto", guardrails: "texto",
   cardapio_receitas_habilitado: "bool", cardapio_receitas_texto: "texto", midia_direct_habilitada: "bool",
   reserva_recuperacao_habilitada: "bool", reserva_lista_espera_habilitada: "bool",
   palavra_chave_reserva: "texto", palavra_chave_alterar_reserva: "texto", reserva_habilitada: "bool",
@@ -62,6 +65,16 @@ const CAMPOS_EDITAVEIS: Record<string, keyof typeof T> = {
 };
 export const CAMPOS_DE_CONFIGURACAO = Object.keys(CAMPOS_EDITAVEIS);
 
+function erroNaFicha(v: unknown): string | null {
+  const chaves = CAMPOS_DA_BASE.map((c) => c.chave);
+  if (!v || typeof v !== "object" || Array.isArray(v)) return "base_ficha deve ser um objeto campo → texto.";
+  for (const [k, texto] of Object.entries(v)) {
+    if (!chaves.includes(k)) return `Campo da base desconhecido: ${k}. Use: ${chaves.join(", ")}.`;
+    if (texto !== null && typeof texto !== "string") return `base_ficha.${k} deve ser texto.`;
+  }
+  return null;
+}
+
 /** Valida e normaliza só os campos enviados (atualização PARCIAL: o que não vem fica como está). */
 export function validarCampos(campos: unknown): { ok: true; dados: Args } | { ok: false; erro: string } {
   if (!campos || typeof campos !== "object" || Array.isArray(campos)) return { ok: false, erro: "campos deve ser um objeto." };
@@ -69,6 +82,12 @@ export function validarCampos(campos: unknown): { ok: true; dados: Args } | { ok
   for (const [k, v] of Object.entries(campos as Args)) {
     const tipo = CAMPOS_EDITAVEIS[k];
     if (!tipo) return { ok: false, erro: `Campo não editável: ${k}` };
+    if (k === "base_ficha") {
+      const erro = erroNaFicha(v);
+      if (erro) return { ok: false, erro };
+      dados[k] = v;
+      continue;
+    }
     if (v === null) { dados[k] = null; continue; }
     if (T[tipo] === "object") {
       if (typeof v !== "object") return { ok: false, erro: `${k} deve ser lista/objeto JSON.` };
@@ -309,7 +328,29 @@ export const FERRAMENTAS: Ferramenta[] = [
       return ok(await q);
     } },
 
+  { name: "listar_duvidas", escrita: false, description: "Perguntas de clientes (últimos 30 dias) que o bot não soube responder e ninguém ensinou ainda.",
+    inputSchema: obj({ account_id: uuid }, ["account_id"]),
+    executar: async (a, p) => buscarDuvidasAbertas(a, String(p.account_id)) },
+  { name: "listar_cadastros", escrita: false, description: "Clientes novos: link que o dono preenche, situação e o que ele já respondeu.",
+    inputSchema: obj({}),
+    executar: async (a) => ((ok(await a.from("chatbot_cadastros").select(COLUNAS_DO_CADASTRO).order("criado_em", { ascending: false }).limit(50)) ?? []) as Cadastro[])
+      .map(({ token, ...c }) => ({ ...c, link: linkDoCadastro(token) })) },
+
   // ---------- escrita ----------
+  { name: "ensinar_resposta", escrita: true, description: "Ensina ao bot a resposta de uma pergunta (entra em base_ficha.duvidas e vale na hora). ids: os de listar_duvidas, para tirar da lista. Não ponha dados de cliente na pergunta e nunca invente a resposta: confirme com o administrador.",
+    inputSchema: obj({ account_id: uuid, pergunta: { type: "string" }, resposta: { type: "string" }, ids: { type: "array", items: { type: "string" } } }, ["account_id", "pergunta", "resposta"]),
+    executar: async (a, p) => {
+      await ensinarResposta(a, String(p.account_id), String(p.pergunta ?? ""), String(p.resposta ?? ""));
+      if (Array.isArray(p.ids) && p.ids.length) await dispensarDuvida(a, String(p.account_id), p.ids.map(String));
+      return { ensinado: true };
+    } },
+  { name: "criar_link_cadastro", escrita: true, description: "Cria o link que o dono de um lugar preenche pelo celular (vale 30 dias). Com account_id, as respostas são para uma conta que já existe. Nada vai para o bot antes de o administrador conferir em Contas > Novo cliente.",
+    inputSchema: obj({ nome: { type: "string" }, account_id: uuid }, ["nome"]),
+    executar: async (a, p) => {
+      if (!String(p.nome ?? "").trim()) throw new Error("nome vazio.");
+      const c = await criarCadastro(a, String(p.nome), p.account_id ? String(p.account_id) : null);
+      return { id: c.id, link: linkDoCadastro(c.token), expira_em: c.expira_em };
+    } },
   { name: "pausar_conta", escrita: true, description: "Pausa o bot da conta inteira (silêncio total no Direct).",
     inputSchema: obj({ account_id: uuid }, ["account_id"]),
     executar: async (a, p) => { ok(await a.from("chatbot_accounts").update({ active: false, updated_at: new Date().toISOString() }).eq("id", p.account_id)); return { active: false }; } },
@@ -317,12 +358,13 @@ export const FERRAMENTAS: Ferramenta[] = [
     inputSchema: obj({ account_id: uuid }, ["account_id"]),
     executar: async (a, p) => { ok(await a.from("chatbot_accounts").update({ active: true, updated_at: new Date().toISOString() }).eq("id", p.account_id)); return { active: true }; } },
   { name: "atualizar_configuracoes", escrita: true,
-    description: `Altera configurações da conta de forma PARCIAL (só os campos enviados; o resto fica intacto). Campos aceitos: ${CAMPOS_DE_CONFIGURACAO.join(", ")}. Horários no formato HH:MM; listas/objetos como JSON. reserva_dias_fechados: lista de 0 (domingo) a 6 (sábado). reserva_datas_bloqueadas: DD/MM/AAAA separadas por vírgula, a lista completa (sobrescreve); o bot diz que está FECHADO nessas datas, com ou sem Reserva ligada, então não use para dia lotado. A resposta traz valores_anteriores, para desfazer se precisar.`,
+    description: `Altera configurações da conta de forma PARCIAL (só os campos enviados; o resto fica intacto). Campos aceitos: ${CAMPOS_DE_CONFIGURACAO.join(", ")}. Horários no formato HH:MM; listas/objetos como JSON. base_ficha: a base do bot em campos (${CAMPOS_DA_BASE.map((c) => `${c.chave}: ${c.titulo}`).join("; ")}); mande só os campos que mudam, o texto inteiro de cada um, e "" para esvaziar. reserva_dias_fechados: lista de 0 (domingo) a 6 (sábado). reserva_datas_bloqueadas: DD/MM/AAAA separadas por vírgula, a lista completa (sobrescreve); o bot diz que está FECHADO nessas datas, com ou sem Reserva ligada, então não use para dia lotado. A resposta traz valores_anteriores, para desfazer se precisar.`,
     inputSchema: obj({ account_id: uuid, campos: { type: "object", description: "Pares campo → novo valor." } }, ["account_id", "campos"]),
     executar: async (a, p) => {
       const v = validarCampos(p.campos);
       if (!v.ok) throw new Error(v.erro);
       const antes = ok(await a.from("chatbot_account_settings").select("*").eq("account_id", p.account_id).maybeSingle()) as Args | null;
+      if (v.dados.base_ficha) v.dados.base_ficha = limparFicha({ ...limparFicha(antes?.base_ficha), ...v.dados.base_ficha });
       ok(await a.from("chatbot_account_settings").upsert({ account_id: p.account_id, ...v.dados, updated_at: new Date().toISOString() }, { onConflict: "account_id" }));
       return { atualizados: Object.keys(v.dados), valores_anteriores: Object.fromEntries(Object.keys(v.dados).map((k) => [k, antes?.[k] ?? null])) };
     } },

@@ -14,17 +14,19 @@ const INSTRUCOES =
   "Chatbot Direct / AutoMesa (bots de Instagram Direct e reservas dos restaurantes). Você tem acesso livre a tudo, " +
   "exceto excluir conta, que não existe aqui. Comece por resumo_geral ou listar_contas. " +
   "Fechamentos: marque reserva_dias_fechados (dias da semana) e reserva_datas_bloqueadas (datas); o bot passa a dizer que está fechado, " +
-  "acima da base de conhecimento, em qualquer conta, mesmo sem Reserva ligada, e avisa sozinho quando hoje ou amanhã não abre. Horário especial por data ainda não existe: escreva na base de conhecimento. " +
+  "acima da base de conhecimento, em qualquer conta, mesmo sem Reserva ligada, e avisa sozinho quando hoje ou amanhã não abre. Horário especial por data: escreva em base_ficha.datas_especiais. " +
   "As datas de fim de ano já estão configuradas conta por conta: só mude se o administrador pedir. " +
   "Antes de criar ou mudar reserva, confira ver_vagas: criar_reserva não barra lotação. Ela já avisa a equipe, soma no total e vai para a planilha. " +
   "A equipe inclui quem liga ou chega no balcão pelo botão + Reserva da tela de reservas: conta na lotação, avisa se passar do limite ou se o dia estiver fechado, e fica no log. " +
   "Reserva excluída por engano volta com restaurar_reserva. atualizar_configuracoes altera só os campos enviados e devolve os valores anteriores. " +
   "Histórico: as conversas ficam 30 dias e as de reserva 1 ano (listar_atendimentos); os números de cada mês ficam para sempre (ver_resumo_mensal). " +
-  "Para melhorar a base de conhecimento, veja listar_atendimentos e procure respostas do tipo 'não tenho essa informação'. " +
+  "" +
   "O bot divide sozinho respostas longas. Ele ouve áudio (vira texto e pode até abrir uma reserva), olha foto e agradece marcação em story " +
   "(midia_direct_habilitada); vídeo, figurinha e post compartilhado ficam sem resposta. Mensagem que falha é tentada de novo sozinha (ver_mensagens_na_fila). " +
   "A reserva pelo Direct começa com a palavra-chave (mesmo escrita errado, tipo 'resevar') ou com um pedido de mesa ('queria uma mesa', 'mesa para 4'); se alguém da equipe estiver na conversa, só com a palavra-chave certa. " +
-  "O jeito de conversar já vem embutido em todas as contas: resposta curta, sem cumprimentar de novo no meio da conversa, sem negrito e com o jargão da casa no máximo uma vez por conversa (escreva no tom_de_voz como 'Nosso jargão é: ...'). Não precisa repetir isso nas regras da conta. Também já vem embutido o que fazer quando falta uma informação (diz que não sabe e passa o contato da casa): não escreva nas regras frases prontas como 'está fora do meu conhecimento'. O que melhora mesmo a resposta é preencher a base_conhecimento com o que os clientes perguntam: telefone ou WhatsApp, formas de pagamento, vale-refeição, estacionamento. " +
+  "O jeito de conversar já vem embutido em todas as contas: resposta curta, sem cumprimentar de novo no meio da conversa, sem negrito e com o jargão da casa no máximo uma vez por conversa (escreva no tom_de_voz como 'Nosso jargão é: ...'). Não precisa repetir isso nas regras da conta. Também já vem embutido o que fazer quando falta uma informação (diz que não sabe e passa o contato da casa): não escreva nas regras frases prontas como 'está fora do meu conhecimento'. " +
+  "A base do bot fica em campos (base_ficha: contato, horario, pagamento, cardapio e outros), e base_conhecimento guarda só o que não couber neles: não repita nos dois. Campo vazio é o que mais faz o bot responder que não sabe. " +
+  "Veja listar_duvidas e ensine com ensinar_resposta. Cliente novo: criar_link_cadastro gera o link que o dono preenche; o administrador confere, testa a conversa e passa para a conta no painel. " +
   "Na reserva pelo Direct o bot entende dia, período ou horário, pessoas e WhatsApp escritos de uma vez, em qualquer ordem, repete o que anotou e confere data a mais de 30 dias. " +
   "Dia que deixa dúvida ('sábado' escrito num sábado, 'sexta que vem') vira uma pergunta com as duas datas em botão. " +
   "Pergunta no meio da reserva é respondida pelo Gemini com a base de conhecimento, e o bot segue de onde parou: preço, regra de pagamento e lugar de mesa precisam estar lá. " +
@@ -51,7 +53,7 @@ async function tratar(msg: any, chave: Chave) {
       return { jsonrpc: "2.0", id, result: {
         protocolVersion: VERSOES.includes(pedida) ? pedida : VERSOES[0],
         capabilities: { tools: { listChanged: false } },
-        serverInfo: { name: "chatbot-direct", version: "1.6.0" },
+        serverInfo: { name: "chatbot-direct", version: "1.7.0" },
         instructions: INSTRUCOES,
       } };
     }

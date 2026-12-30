@@ -27,6 +27,9 @@ export type Relatorio = {
   mediaMensagensPorDia: number;
   diaComMaisMensagens: { dataISO: string; total: number } | null;
   totalComErro: number;
+  totalRespondidas: number;
+  /** Mensagens respondidas que chegaram fora do horário comercial (ver foraDoHorarioComercial). */
+  respondidasForaDoHorario: number;
   // Segundos entre a mensagem chegar (mensagem_recebida_em) e a gente responder (criado_em) —
   // média só sobre atendimento respondido de verdade que já tem os dois horários (ver coluna
   // mensagem_recebida_em em chatbot_atendimentos: nasceu nula, só passa a vir preenchida a partir
@@ -51,6 +54,31 @@ function rotuloDoDia(dataISO: string): string {
   );
   // "seg.", "ter." etc — tira o ponto final pra ficar mais limpo no gráfico.
   return formatado.replace(".", "");
+}
+
+const DIA_E_HORA = new Intl.DateTimeFormat("en-US", { timeZone: "America/Sao_Paulo", weekday: "short", hour: "2-digit", hourCycle: "h23" });
+
+/** Antes das 9h, depois das 18h, sábado e domingo. */
+export function foraDoHorarioComercial(iso: string): boolean {
+  const partes = DIA_E_HORA.formatToParts(new Date(iso));
+  const valor = (tipo: string) => partes.find((p) => p.type === tipo)?.value ?? "";
+  const hora = Number(valor("hour"));
+  return ["Sat", "Sun"].includes(valor("weekday")) || hora < 9 || hora >= 18;
+}
+
+/** O resultado em frases, para mandar ao dono ou mostrar a um cliente novo. */
+export function resumirResultado(r: Relatorio): string {
+  const n = (v: number) => v.toLocaleString("pt-BR");
+  const pct = r.totalRespondidas > 0 ? Math.round((r.respondidasForaDoHorario / r.totalRespondidas) * 100) : 0;
+  const frases = [
+    `Nos últimos ${r.totalDias} dias, o atendimento automático conversou com ${n(r.totalAtendimentos)} ${r.totalAtendimentos === 1 ? "pessoa" : "pessoas"} e respondeu ${n(r.totalRespondidas)} ${r.totalRespondidas === 1 ? "mensagem" : "mensagens"}.`,
+  ];
+  if (pct === 100) frases.push("Todas chegaram à noite, cedo ou no fim de semana.");
+  else if (pct > 0) frases.push(`De cada 100 mensagens respondidas, ${pct} chegaram à noite, cedo ou no fim de semana.`);
+  if (r.reservaHabilitada && r.totalReservas) {
+    frases.push(`${r.totalReservas === 1 ? "Entrou" : "Entraram"} ${n(r.totalReservas)} ${r.totalReservas === 1 ? "reserva" : "reservas"}, para ${n(r.totalPessoasReservas ?? 0)} pessoas.`);
+  }
+  return frases.join(" ");
 }
 
 /**
@@ -159,6 +187,9 @@ export async function montarRelatorio(
   );
 
   const totalComErro = atendimentosBrutos.filter((a) => a.status === "erro").length;
+
+  const respondidas = atendimentosBrutos.filter((a) => a.status === "respondido");
+  const respondidasForaDoHorario = respondidas.filter((a) => foraDoHorarioComercial(a.mensagem_recebida_em ?? a.criado_em)).length;
 
   const temposDeResposta = atendimentosBrutos
     .filter((a) => a.status === "respondido" && a.mensagem_recebida_em)
@@ -279,6 +310,8 @@ export async function montarRelatorio(
     mediaMensagensPorDia,
     diaComMaisMensagens,
     totalComErro,
+    totalRespondidas: respondidas.length,
+    respondidasForaDoHorario,
     tempoMedioDeRespostaSegundos,
     mensagensPorDia,
     atendimentos,

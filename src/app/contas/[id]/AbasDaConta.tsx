@@ -3,8 +3,8 @@
 import { usePathname } from "next/navigation";
 
 const ABAS_POR_SERVICO = [
+  { segmento: "gemini", rotulo: "Base do bot", chave: "directHabilitado" as const },
   { segmento: "palavras-chave", rotulo: "Palavras-chave", chave: "directHabilitado" as const },
-  { segmento: "gemini", rotulo: "Gemini", chave: "directHabilitado" as const },
   { segmento: "reserva", rotulo: "Reserva", chave: "reservaHabilitada" as const },
   { segmento: "agendamento", rotulo: "Agendamento", chave: "agendamentoHabilitado" as const },
   { segmento: "busca", rotulo: "Busca ao Vivo", chave: "buscaHabilitada" as const },

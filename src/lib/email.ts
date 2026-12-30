@@ -1,4 +1,4 @@
-import type { Relatorio } from "@/lib/relatorioSemanal";
+import { resumirResultado, type Relatorio } from "@/lib/relatorioSemanal";
 
 // Envio de e-mail via Resend (REST API pura, sem SDK) — mesmo padrão já usado nos projetos irmãos
 // agendador-stories e ShoppingHub (ver src/lib/email.ts de lá). Usado só pra avisar o Victor
@@ -365,6 +365,11 @@ export async function enviarRelatorioSemanal(
           <p style="margin:2px 0 0; font-size:13px; color:#c7d2fe;">${periodo}</p>
         </td></tr>
         <tr><td style="background:#ffffff; padding:20px 24px 0;" bgcolor="#ffffff">
+          ${
+            relatorio.totalRespondidas > 0
+              ? `<p style="margin:0 0 16px; font-size:15px; line-height:1.5; color:#27272a;">${escaparHtml(resumirResultado(relatorio))}</p>`
+              : ""
+          }
           ${linhaDeQuadradinhos(quadradinhosPrincipais)}
         </td></tr>
         <tr><td style="background:#ffffff; padding:0 24px;" bgcolor="#ffffff">

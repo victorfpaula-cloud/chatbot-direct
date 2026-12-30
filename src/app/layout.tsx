@@ -74,7 +74,7 @@ export default function RootLayout({
                   // "CD" segurava a tela por pelo menos 1,2s ANTES do vídeo sequer começar.
                   // /cardapio é a página pública do restaurante: a tela de abertura do painel nunca
                   // deve cobrir ela (antes, por ~1,2s na primeira visita, nada era clicável).
-                  if (location.pathname.indexOf("/reservas") === 0 || location.pathname.indexOf("/cardapio") === 0) {
+                  if (location.pathname.indexOf("/reservas") === 0 || location.pathname.indexOf("/cardapio") === 0 || location.pathname.indexOf("/cadastro") === 0) {
                     el.style.display = "none";
                     return;
                   }

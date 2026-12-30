@@ -1,11 +1,13 @@
 import { criarClienteAdmin } from "@/lib/supabase/admin";
 import { enviarMensagemDirect, buscarPerfilDoCliente, mostrarDigitando } from "@/lib/metaMessaging";
 import { gerarRespostaComGemini, detectarReclamacao, type TrocaAnterior } from "@/lib/gemini";
+import { montarTextoDaBase, REGRAS_PADRAO, TOM_PADRAO } from "@/lib/baseDoBot";
 import { montarInstrucaoDeConversa, semFrasePronta, tomDeVozNaConversa } from "@/lib/conversaNatural";
 import { enviarEmailDeReclamacao } from "@/lib/email";
 import { montarAvisoDeFechadoAgora, montarInstrucaoDeDiasFechados } from "@/lib/diasFechadosGemini";
 import { agoraFormatadoEmSaoPaulo } from "@/lib/datas";
-import { duvidaNoMeioDaReserva, proximaReservaDoCliente, processarMensagemDeReserva, resumoCurto } from "@/lib/reservas";
+import { duvidaNoMeioDaReserva, mensagemBateComPalavraChaveDeReserva, proximaReservaDoCliente, processarMensagemDeReserva, resumoCurto } from "@/lib/reservas";
+import { naoPedeReservaNova, pedeMesa } from "@/lib/entenderReserva";
 import { processarMensagemDeLead } from "@/lib/leads";
 import { agruparMensagensRapidas } from "@/lib/debounce";
 import type { TipoRespostaAtendimento } from "@/lib/atendimentos";
@@ -209,18 +211,7 @@ export async function decidirEResponder(
 
         if (erroAoBuscarPalavrasChave) throw erroAoBuscarPalavrasChave;
 
-        const acharPalavraChave = (texto: string) => {
-          // Palavra-chave só vale pro que a PESSOA escreveu, nunca pra descrição automática de uma foto.
-          const textoNormalizado = normalizar(texto.split("\n").filter((l) => !l.startsWith(INICIO_DA_FOTO)).join("\n"));
-          return (palavrasChave ?? []).find((pc) => {
-            const variacoes = (pc.palavra_chave ?? "")
-              .split(",")
-              .map((v: string) => normalizar(v.trim()))
-              .filter((v: string) => v.length > 0);
-
-            return variacoes.some((variacao: string) => textoNormalizado.includes(variacao));
-          });
-        };
+        const acharPalavraChave = (texto: string) => palavraChaveDoTexto(palavrasChave ?? [], texto);
 
         const { texto: textoAgrupado, adiantada } = acharPalavraChave(textoDaMensagem)
           ? { texto: await agruparMensagensRapidas(admin, conta.id, idDoCliente, textoDaMensagem), adiantada: undefined }
@@ -270,6 +261,19 @@ export async function decidirEResponder(
   }
 
   return { tipoResposta, respostaResumo, erroOcorrido };
+}
+
+type PalavraChave = { palavra_chave: string | null; mensagens: unknown; pausa_entre_mensagens_ms?: number | null };
+
+/** Palavra-chave só vale pro que a PESSOA escreveu, nunca pra descrição automática de uma foto. */
+function palavraChaveDoTexto<P extends PalavraChave>(palavrasChave: P[], texto: string): P | undefined {
+  const textoNormalizado = normalizar(texto.split("\n").filter((l) => !l.startsWith(INICIO_DA_FOTO)).join("\n"));
+  return palavrasChave.find((pc) =>
+    (pc.palavra_chave ?? "")
+      .split(",")
+      .map((v) => normalizar(v.trim()))
+      .some((variacao) => variacao.length > 0 && textoNormalizado.includes(variacao))
+  );
 }
 
 /** Sem isso o Gemini respondia "fora do meu conhecimento" pra quem falava da própria reserva, e podia dar uma por cancelada. */
@@ -465,7 +469,7 @@ async function gerarRespostaDaConta(
   const { data: config, error: erroAoBuscarConfig } = await admin
     .from("chatbot_account_settings")
     .select(
-      "tom_de_voz, guardrails, base_conhecimento, palavra_chave_reserva, reserva_habilitada, reserva_modo, reserva_dias_fechados, reserva_horarios, reserva_datas_bloqueadas, busca_automatica_habilitada, cardapio_receitas_habilitado, cardapio_receitas_texto"
+      COLUNAS_PARA_RESPONDER
     )
     .eq("account_id", conta.id)
     .maybeSingle();
@@ -476,18 +480,6 @@ async function gerarRespostaDaConta(
     // Conta ainda sem configuração de Gemini cadastrada — fica em silêncio.
     return undefined;
   }
-
-  // Chegou até aqui porque processarMensagemDeReserva (chamado ANTES do Gemini, em
-  // decidirEResponder) já checou e não bateu a palavra-chave de reserva — ou seja, quem cuida de
-  // reserva é aquele fluxo dedicado, nunca o Gemini. Sem essa instrução o Gemini, não sabendo que
-  // esse fluxo existe, respondia coisas como "não fazemos reservas por aqui" (reportado em teste
-  // real), quando na verdade só falta a pessoa usar a palavra certa pra o fluxo começar.
-  const primeiraVariacaoDaPalavraChaveDeReserva = config.reserva_habilitada
-    ? (config.palavra_chave_reserva ?? "")
-        .split(",")
-        .map((v: string) => v.trim())
-        .find((v: string) => v.length > 0)
-    : null;
 
   // Cópia interna do site externo da conta (ver buscaAutomatica.ts) — só busca essa tabela extra
   // quando a conta realmente ligou Busca ao Vivo, pra não gastar uma query à toa em toda conta sem
@@ -503,6 +495,49 @@ async function gerarRespostaDaConta(
     conteudoDaBuscaAutomatica = conteudo?.conteudo ?? null;
   }
 
+  const [historico, ultimaRespostaEm, reservaDoCliente] = await Promise.all([
+    buscarHistoricoRecente(admin, conta.id, idDoCliente),
+    buscarUltimaRespostaEm(admin, conta.id, idDoCliente),
+    palavraDeReservaDaConta(config) && !opcoes.noMeioDaReserva ? proximaReservaDoCliente(admin, conta.id, idDoCliente) : null,
+  ]);
+  const promptDoSistema = montarPromptDaConta(config, {
+    textoDaMensagem, historico, ultimaRespostaEm, reservaDoCliente, conteudoDaBuscaAutomatica, noMeioDaReserva: opcoes.noMeioDaReserva,
+  });
+  if (!promptDoSistema) return undefined;
+
+  opcoes.aoComecar?.();
+  return gerarRespostaComGemini(promptDoSistema, textoDaMensagem, historico, opcoes.cancelar);
+}
+
+const COLUNAS_PARA_RESPONDER =
+  "tom_de_voz, guardrails, base_ficha, base_conhecimento, palavra_chave_reserva, reserva_habilitada, reserva_modo, reserva_dias_fechados, reserva_horarios, reserva_datas_bloqueadas, busca_automatica_habilitada, cardapio_receitas_habilitado, cardapio_receitas_texto";
+
+function palavraDeReservaDaConta(config: any): string | null {
+  if (!config.reserva_habilitada) return null;
+  return (config.palavra_chave_reserva ?? "").split(",").map((v: string) => v.trim()).find((v: string) => v.length > 0) ?? null;
+}
+
+type DadosDaConversa = {
+  textoDaMensagem: string;
+  historico: TrocaAnterior[];
+  ultimaRespostaEm: Date | null;
+  reservaDoCliente?: any;
+  conteudoDaBuscaAutomatica?: string | null;
+  noMeioDaReserva?: string;
+};
+
+/** Tudo que o Gemini recebe antes da conversa. `null`: conta sem nada preenchido. Usado também na tela Testar. */
+function montarPromptDaConta(
+  config: any,
+  { textoDaMensagem, historico, ultimaRespostaEm, reservaDoCliente, conteudoDaBuscaAutomatica, noMeioDaReserva }: DadosDaConversa
+): string | null {
+  // Chegou até aqui porque processarMensagemDeReserva (chamado ANTES do Gemini, em
+  // decidirEResponder) já checou e não bateu a palavra-chave de reserva — ou seja, quem cuida de
+  // reserva é aquele fluxo dedicado, nunca o Gemini. Sem essa instrução o Gemini, não sabendo que
+  // esse fluxo existe, respondia coisas como "não fazemos reservas por aqui" (reportado em teste
+  // real), quando na verdade só falta a pessoa usar a palavra certa pra o fluxo começar.
+  const primeiraVariacaoDaPalavraChaveDeReserva = palavraDeReservaDaConta(config);
+
   // Cardápio e receitas (ingredientes) — pedido do Victor (09/12/2026, Dona Baunilha), AJUSTADO
   // em 09/12/2026 depois de ele ver a primeira versão: pode descrever o produto por completo (as
   // camadas/componentes, tipo "musseline de limão coberto com chantilly e raspas de limão") — a
@@ -516,17 +551,14 @@ async function gerarRespostaDaConta(
       ? `Composição de produtos do cardápio (use SOMENTE quando o cliente perguntar o que tem em algum produto específico):\n${config.cardapio_receitas_texto.trim()}\n\nEsta seção VALE ACIMA de qualquer regra geral que proíba falar de receitas (ex: "proibir a revelação de receitas"): descrever a COMPOSIÇÃO de um produto (do que ele é feito, camadas e componentes) NÃO é revelar receita, e é permitido e incentivado. Só continuam proibidos o modo de preparo, as proporções/quantidades e as marcas usadas. Nunca diga que "não posso falar de receitas" quando a pergunta for sobre o que tem num produto — responda descrevendo o produto.\n\nAo responder sobre esses produtos: pode descrever o produto por completo — do que é feito, as camadas/componentes (ex: "mousseline de limão coberto com chantilly e raspas de limão", "calda de frutas vermelhas com frutas frescas") — de um jeito que desperte vontade de experimentar. NUNCA revele a RECEITA: nada de modo de preparo/passo a passo de como é feito, nada de proporção ou quantidade de cada ingrediente, nada de marca específica usada (ex: marca da farinha) — mesmo que o cliente peça isso explicitamente. Se pedirem a receita, modo de preparo ou quantidades, NÃO diga que não pode falar de receitas e NÃO recuse de forma seca: contorne com naturalidade, respondendo pelo produto — descreva a composição, as camadas, os componentes e a experiência (sabor, textura, como chega à mesa), do jeito que um atendente faria numa conversa. Nunca dê receita profunda: nada de passo a passo, técnica, temperatura, tempo, proporção, quantidade, ingrediente exato usado no preparo ou marca.`
       : null;
 
-  const [historico, ultimaRespostaEm, reservaDoCliente] = await Promise.all([
-    buscarHistoricoRecente(admin, conta.id, idDoCliente),
-    buscarUltimaRespostaEm(admin, conta.id, idDoCliente),
-    primeiraVariacaoDaPalavraChaveDeReserva && !opcoes.noMeioDaReserva ? proximaReservaDoCliente(admin, conta.id, idDoCliente) : null,
-  ]);
   const { tom, jargaoProibido } = tomDeVozNaConversa(config.tom_de_voz, historico.map((troca) => troca.respostaEnviada));
+
+  const base = montarTextoDaBase(config.base_ficha, config.base_conhecimento);
 
   const promptBaseDoSistema = [
     tom ? `Tom de voz a seguir:\n${tom}` : null,
     config.guardrails ? `Regras que você DEVE seguir sempre:\n${semFrasePronta(config.guardrails)}` : null,
-    config.base_conhecimento ? `Informações sobre o negócio:\n${config.base_conhecimento}` : null,
+    base ? `Informações sobre o negócio:\n${base}` : null,
     conteudoDaBuscaAutomatica
       ? `Informações atualizadas do site oficial (sincronizadas automaticamente uma vez por dia, pode haver pequeno atraso em relação ao site):\n${conteudoDaBuscaAutomatica}`
       : null,
@@ -539,10 +571,10 @@ async function gerarRespostaDaConta(
     // Conta sem NENHUMA configuração de Gemini preenchida ainda — continua em silêncio, mesmo que
     // reserva esteja ativada (a instrução de reserva abaixo só faz sentido complementando um
     // prompt que a conta já configurou de propósito).
-    return undefined;
+    return null;
   }
 
-  const instrucaoSobreReserva = primeiraVariacaoDaPalavraChaveDeReserva && !opcoes.noMeioDaReserva
+  const instrucaoSobreReserva = primeiraVariacaoDaPalavraChaveDeReserva && !noMeioDaReserva
     ? `Reservas NÃO são feitas por você — existe um fluxo automático separado, dedicado só a isso, que começa assim que a pessoa escrever a palavra "${primeiraVariacaoDaPalavraChaveDeReserva}" (ou fizer um pedido claro de reserva). Nunca diga que "não fazemos reservas", que reserva "não é possível por aqui" ou qualquer coisa parecida — se o assunto for reserva, apenas oriente a pessoa a dizer que quer fazer uma reserva (ou usar a palavra "${primeiraVariacaoDaPalavraChaveDeReserva}") para o fluxo de reserva começar. Reserva e mesa NUNCA são assunto fora do seu conhecimento, mesmo que uma regra acima mande não responder sobre isso.`
     : null;
 
@@ -570,13 +602,13 @@ async function gerarRespostaDaConta(
   const instrucaoSobreReservaFeita =
     instrucaoSobreReserva && montarInstrucaoSobreReservaFeita(reservaDoCliente, primeiraVariacaoDaPalavraChaveDeReserva!);
 
-  const promptDoSistema = [
+  return [
     promptBaseDoSistema,
     instrucaoSobreHorario,
     instrucaoSobreDiasFechados,
     instrucaoSobreReserva,
     instrucaoSobreReservaFeita,
-    opcoes.noMeioDaReserva,
+    noMeioDaReserva,
     instrucaoSobreLinks,
     montarInstrucaoDeConversa(ultimaRespostaEm, jargaoProibido, new Date()),
     textoDaMensagem.includes(INICIO_DA_FOTO) ? INSTRUCAO_SOBRE_FOTO : null,
@@ -584,9 +616,49 @@ async function gerarRespostaDaConta(
   ]
     .filter(Boolean)
     .join("\n\n");
+}
 
-  opcoes.aoComecar?.();
-  return gerarRespostaComGemini(promptDoSistema, textoDaMensagem, historico, opcoes.cancelar);
+export type RespostaDeTeste = { tipo: "gemini" | "palavra_chave" | "reserva"; mensagens: string[] } | null;
+
+/**
+ * Conversa de teste do painel: mesmo prompt e mesma ordem do Direct (reserva, palavra-chave, Gemini),
+ * mas não manda nada pra ninguém nem grava. `ficha`: cadastro de cliente novo, que ainda não tem conta.
+ */
+export async function responderTeste(
+  admin: Admin,
+  origem: { contaId: string } | { ficha: unknown },
+  historico: TrocaAnterior[],
+  textoDaMensagem: string
+): Promise<RespostaDeTeste> {
+  let config: any = { base_ficha: "ficha" in origem ? origem.ficha : {}, tom_de_voz: TOM_PADRAO, guardrails: REGRAS_PADRAO };
+  let palavrasChave: PalavraChave[] = [];
+  let conteudoDaBuscaAutomatica: string | null = null;
+  if ("contaId" in origem) {
+    const [settings, palavras, busca] = await Promise.all([
+      admin.from("chatbot_account_settings").select(COLUNAS_PARA_RESPONDER).eq("account_id", origem.contaId).maybeSingle(),
+      admin.from("chatbot_keywords").select("palavra_chave, mensagens").eq("account_id", origem.contaId).eq("ativo", true).order("created_at", { ascending: true }),
+      admin.from("chatbot_busca_automatica_conteudo").select("conteudo").eq("account_id", origem.contaId).maybeSingle(),
+    ]);
+    if (settings.error ?? palavras.error) throw settings.error ?? palavras.error;
+    if (!settings.data) return null;
+    config = settings.data;
+    palavrasChave = palavras.data ?? [];
+    if (config.busca_automatica_habilitada) conteudoDaBuscaAutomatica = busca.data?.conteudo ?? null;
+
+    const pedeReserva = mensagemBateComPalavraChaveDeReserva(config, textoDaMensagem) || (config.reserva_habilitada && pedeMesa(textoDaMensagem));
+    if (pedeReserva && !naoPedeReservaNova(textoDaMensagem)) return { tipo: "reserva", mensagens: [] };
+  }
+
+  const palavra = palavraChaveDoTexto(palavrasChave, textoDaMensagem);
+  if (palavra) return { tipo: "palavra_chave", mensagens: Array.isArray(palavra.mensagens) ? palavra.mensagens.map(String) : [] };
+
+  const prompt = montarPromptDaConta(config, {
+    textoDaMensagem, historico, conteudoDaBuscaAutomatica, ultimaRespostaEm: historico.length > 0 ? new Date() : null,
+  });
+  if (!prompt) return null;
+  const resposta = await gerarRespostaComGemini(prompt, textoDaMensagem, historico);
+  if (!resposta) throw new Error("O Gemini não respondeu.");
+  return { tipo: "gemini", mensagens: dividirRespostaEmMensagens(resposta) };
 }
 
 // Quantas trocas anteriores entram no histórico mandado pro Gemini — curto de propósito: o

@@ -288,7 +288,8 @@ export default async function ContasPage({
   // cada uma só precisa da lista de contas, nenhuma depende do resultado da outra. Antes
   // rodavam uma atrás da outra (cada uma esperando a anterior terminar); agora rodam ao mesmo
   // tempo, então o tempo total de espera vira "a mais lenta delas", não "a soma de todas".
-  const [{ data: atendimentosDeHoje }, fotosAtualizadas, { data: configsDeServico }] = await Promise.all([
+  const [{ count: cadastrosParaConferir }, { data: atendimentosDeHoje }, fotosAtualizadas, { data: configsDeServico }] = await Promise.all([
+    admin.from("chatbot_cadastros").select("id", { count: "exact", head: true }).not("enviado_em", "is", null).is("aplicado_em", null),
     idsDasContas.length > 0
       ? admin
           .from("chatbot_atendimentos")
@@ -429,6 +430,15 @@ export default async function ContasPage({
             className="rounded-xl border border-white/10 bg-white/[0.04] px-4 py-2 text-sm text-neutral-300 transition hover:bg-white/[0.08]"
           >
             Ver reservas
+          </Link>
+          <Link
+            href="/contas/novos"
+            className="flex items-center gap-2 rounded-xl border border-white/10 bg-white/[0.04] px-4 py-2 text-sm text-neutral-300 transition hover:bg-white/[0.08]"
+          >
+            Novo cliente
+            {(cadastrosParaConferir ?? 0) > 0 && (
+              <span className="rounded-full bg-amber-400 px-2 py-0.5 text-[11px] font-bold leading-none text-neutral-950">{cadastrosParaConferir}</span>
+            )}
           </Link>
           <Link
             href="/contas/agentes"

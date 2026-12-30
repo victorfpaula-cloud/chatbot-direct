@@ -1,6 +1,7 @@
 import { criarClienteAdmin } from "@/lib/supabase/admin";
-import { montarRelatorio } from "@/lib/relatorioSemanal";
+import { montarRelatorio, resumirResultado } from "@/lib/relatorioSemanal";
 import { hojeEmSaoPauloISO, ultimosDiasEmSaoPauloISO } from "@/lib/datas";
+import { BotaoCopiar } from "@/app/contas/BotaoCopiar";
 import { CartaoDeSecao } from "../CartaoDeSecao";
 import {
   CLASSE_RÓTULO,
@@ -130,6 +131,13 @@ export default async function RelatoriosPage({
       {searchParams.salvo && <div className={CLASSE_AVISO_SALVO}>Configuração salva.</div>}
       {searchParams.enviado && <div className={CLASSE_AVISO_SALVO}>Relatório enviado.</div>}
       {searchParams.erro && <div className={CLASSE_AVISO_ERRO}>{searchParams.erro}</div>}
+
+      {relatorio.totalRespondidas > 0 && (
+        <CartaoDeSecao titulo="O que o bot fez pela casa">
+          <p className="max-w-prose text-pretty text-[17px] leading-relaxed text-neutral-100">{resumirResultado(relatorio)}</p>
+          <div className="self-start"><BotaoCopiar texto={resumirResultado(relatorio)} rotulo="Copiar para mandar ao dono" /></div>
+        </CartaoDeSecao>
+      )}
 
       <CartaoDeSecao titulo="Envio por e-mail">
         <form action="/api/contas/relatorio-config" method="POST" className="flex flex-col gap-4">
