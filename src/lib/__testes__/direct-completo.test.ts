@@ -1082,3 +1082,28 @@ describe("resposta adiantada enquanto espera a pessoa terminar", () => {
     expect(ultimo()).toMatchObject({ tipo_resposta: "sem_resposta", status: "sem_resposta" });
   });
 });
+
+describe("conta do shopping (responde pelo ShoppingHub)", () => {
+  let doShopping: any;
+  beforeEach(() => {
+    process.env.SHOPPINGHUB_BRIDGE_SECRET = "s";
+    banco.chatbot_accounts[0].shoppinghub = true;
+    doShopping = { resposta: "Abrimos às 10h." };
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json(doShopping)));
+  });
+  it("responde; lojista autorizado e conversa com a equipe ficam em silêncio", async () => {
+    await mandar(evento({ text: "que horas abre?" }));
+    expect(enviadas.splice(0)).toEqual(["Abrimos às 10h."]);
+    doShopping = { ignorado: true };
+    await mandar(evento({ text: "oi, sou da loja" }));
+    expect(enviadas).toEqual([]);
+    doShopping = { resposta: "NÃO ERA PRA RESPONDER" };
+    banco.chatbot_direct_pausas.push({ account_id: "c1", cliente_instagram_scoped_id: "cli", pausado_em: new Date().toISOString() });
+    await mandar(evento({ text: "e amanhã?" }));
+    expect(enviadas).toEqual([]);
+    envelhecer("chatbot_direct_pausas", "pausado_em", 25 * 60);
+    doShopping = { resposta: "Também!" };
+    await mandar(evento({ text: "e amanhã?" }));
+    expect(enviadas).toEqual(["Também!"]);
+  });
+});

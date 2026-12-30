@@ -23,7 +23,7 @@ type Mensagem = { text?: string; quick_reply?: { payload: string }; midia?: Midi
 // 07/12/2026) — mesma janela de 24h já usada pro mesmo motivo no WhatsApp (ver
 // PAUSA_POR_RESPOSTA_MANUAL_MS em api/webhook/whatsapp/route.ts). Passado esse tempo sem nova
 // intervenção, o bot volta a responder sozinho, sem precisar de nenhuma ação manual.
-const PAUSA_POR_INTERVENCAO_HUMANA_MS = 24 * 60 * 60 * 1000;
+export const PAUSA_POR_INTERVENCAO_HUMANA_MS = 24 * 60 * 60 * 1000;
 
 /**
  * Quebra a resposta do Gemini nas partes separadas pela linha "---" (ver instrucaoSobreLinks).
