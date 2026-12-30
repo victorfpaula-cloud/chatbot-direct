@@ -2,8 +2,9 @@
 // Automática/etc.) — mesmo espírito de CLASSE_CARTAO_DO_DIA em reservasCompartilhado.tsx: um
 // lugar só pra manter o visual consistente entre várias telas, em vez de repetir a mesma string
 // de Tailwind colada em cada campo de cada arquivo.
+// 16px no celular: com letra menor o iPhone dá zoom na tela ao tocar no campo.
 export const CLASSE_CAMPO =
-  "mt-1.5 w-full min-w-0 max-w-full [&::-webkit-date-and-time-value]:text-left rounded-xl border border-white/10 bg-black/25 px-3.5 py-2.5 text-sm text-neutral-100 placeholder:text-neutral-600 focus:border-indigo-500/50 focus:outline-none focus:ring-1 focus:ring-indigo-500/30";
+  "mt-1.5 w-full min-w-0 max-w-full [&::-webkit-date-and-time-value]:text-left rounded-xl border border-white/10 bg-black/25 px-3.5 py-2.5 text-base sm:text-sm text-neutral-100 placeholder:text-neutral-600 focus:border-indigo-500/50 focus:outline-none focus:ring-1 focus:ring-indigo-500/30";
 export const CLASSE_CAMPO_TEXTAREA = `${CLASSE_CAMPO} resize-y`;
 export const CLASSE_RÓTULO = "text-xs font-medium text-neutral-400";
 export const CLASSE_AJUDA = "mt-1.5 text-[11px] leading-snug text-neutral-500";

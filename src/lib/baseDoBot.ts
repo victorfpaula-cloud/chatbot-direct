@@ -50,7 +50,7 @@ export const GRUPOS_DA_BASE: { titulo: string; campos: CampoDaBase[] }[] = [
     campos: [
       { chave: "estrutura", titulo: "Estrutura", essencial: true, linhas: 5, dica: "Estacionamento, espaço para crianças, área coberta, acessibilidade, se aceita animais.", exemplo: "Estacionamento próprio gratuito.\nTem cadeirão e espaço kids.\nPets só na área externa." },
       { chave: "sobre", titulo: "História e destaque", linhas: 5, dica: "O que faz a casa ser especial e o que o bot deve indicar primeiro.", exemplo: "Desde 2005, famosa pela costela no bafo. Indique sempre a costela primeiro.", paraOBot: "Sobre a casa e o que indicar" },
-      { chave: "duvidas", titulo: "Dúvidas já respondidas", linhas: 8, dica: "O que você ensina na tela Dúvidas entra aqui.", exemplo: "Pergunta: Vocês escrevem mensagem no prato?\nResposta: Sim, é só avisar o garçom.", paraOBot: "Dúvidas já respondidas pela casa" },
+      { chave: "duvidas", titulo: "Dúvidas já respondidas", linhas: 8, dica: "O que você ensina na tela Dúvidas entra aqui.", exemplo: "Pergunta: Vocês escrevem mensagem no prato?\nResposta: Sim, é só avisar o garçom.", paraOBot: "Dúvidas já respondidas pela casa (algumas respostas são orientações para você, como \"mande para o WhatsApp\": cumpra com as suas palavras, passando o número ou link que está nestas informações, e nunca copie a orientação para o cliente)" },
     ],
   },
 ];

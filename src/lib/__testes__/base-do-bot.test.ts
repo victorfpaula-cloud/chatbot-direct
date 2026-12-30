@@ -40,6 +40,11 @@ describe("Base em campos", () => {
     const t = montarTextoDaBase({ pagamento: "Pix", contato: "3345-0000" }, "Desde 2005");
     expect(t).toBe("## Contato da casa (telefone e WhatsApp)\n3345-0000\n\n## Formas de pagamento\nPix\n\n## Outras informações\nDesde 2005");
   });
+  it("resposta ensinada pode ser uma orientação, e o bot sabe disso", () => {
+    const t = montarTextoDaBase({ duvidas: juntarDuvida("", "Forma de pagamento?", "Direcione para o caixa, envie o WhatsApp") }, "");
+    expect(t).toContain("nunca copie a orientação para o cliente");
+    expect(t).toContain("Resposta: Direcione para o caixa");
+  });
   it("limpa campo desconhecido, vazio e quebra de linha do navegador", () => {
     expect(limparFicha({ contato: " a\r\nb ", precos: "  ", outro: "x", horario: 5 })).toEqual({ contato: "a\nb" });
     expect(limparFicha([1])).toEqual({});
