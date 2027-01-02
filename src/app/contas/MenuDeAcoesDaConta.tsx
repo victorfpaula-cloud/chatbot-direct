@@ -7,8 +7,7 @@ import { useEffect, useRef, useState } from "react";
  * Stories, Pausar/Reativar, Excluir) — antes cada uma era um botão sempre visível no cartão (ou,
  * no caso do Agendador de Stories, uma aba no menu de cima, que quebrava em duas linhas quando a
  * conta tinha muitos produtos), o que deixava cartões diferentes entre si dependendo de quais
- * produtos tinham. Juntando tudo num menu, todo cartão fica com a mesma altura de rodapé — só
- * "Configurações gerais" continua sempre visível como botão, ao lado desse menu.
+ * produtos tinham. Juntando tudo num menu, todo cartão fica com a mesma altura de rodapé.
  */
 export function MenuDeAcoesDaConta({
   contaId,

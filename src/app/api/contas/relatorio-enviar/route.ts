@@ -61,5 +61,5 @@ export async function POST(request: NextRequest) {
     .update({ relatorio_ultimo_envio_em: new Date().toISOString() })
     .eq("account_id", accountId);
 
-  return NextResponse.redirect(new URL(`/contas/${accountId}/relatorios?enviado=1&dias=${dias}`, request.url));
+  return NextResponse.redirect(new URL(`/contas/${accountId}/relatorios?enviado=1&periodo=${dias === 7 ? "7" : "30"}`, request.url));
 }

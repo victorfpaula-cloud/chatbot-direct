@@ -67,7 +67,7 @@ export default async function AtendimentosPage({
       <p className="mt-1.5 text-sm text-neutral-400">
         O que os clientes escreveram e o que o bot respondeu, dia por dia. As conversas ficam
         guardadas por 30 dias, e as de reserva por 1 ano. Os números de cada mês ficam pra sempre
-        em Relatórios.
+        no Painel.
       </p>
 
       <div className="mt-4 flex flex-wrap gap-2">

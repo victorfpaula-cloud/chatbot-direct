@@ -30,6 +30,15 @@ export async function buscarFranquias(admin: Admin, id?: string): Promise<Franqu
   }));
 }
 
+/** Uma conta sozinha no formato do painel, para usar a mesma tela e os mesmos números da franquia. */
+export async function contaComoFranquia(admin: Admin, contaId: string): Promise<Franquia | null> {
+  const { data, error } = await admin.from("chatbot_accounts").select("id, page_name, instagram_username, active, foto_perfil_url").eq("id", contaId).maybeSingle();
+  if (error) throw new Error(error.message);
+  if (!data) return null;
+  const nome = data.page_name || "Conta";
+  return { id: data.id, nome, unidades: [{ id: data.id, nome, username: data.instagram_username, ativa: data.active, foto: data.foto_perfil_url }] };
+}
+
 // ---------- período ----------
 
 export { PERIODOS, lerPeriodo };

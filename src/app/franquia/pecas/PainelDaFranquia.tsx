@@ -18,7 +18,7 @@ const diaPorExtenso = (iso: string) => {
 
 const VIDRO = "relative overflow-hidden border border-white/10 [backdrop-filter:blur(20px)_url(#vidro-cartao-contas)] [-webkit-backdrop-filter:blur(20px)_url(#vidro-cartao-contas)]";
 
-function Bloco({ titulo, apoio, children, className = "" }: { titulo: string; apoio?: string; children: ReactNode; className?: string }) {
+export function Bloco({ titulo, apoio, children, className = "" }: { titulo: string; apoio?: string; children: ReactNode; className?: string }) {
   return (
     <section className={`${VIDRO} rounded-3xl flex flex-col bg-white/[0.035] p-5 sm:p-6 ${className}`}>
       <h2 className="text-balance text-xl font-semibold leading-tight text-white">{titulo}</h2>
@@ -50,9 +50,10 @@ function Anel({ valor }: { valor: number | null }) {
   );
 }
 
-/** A tela inteira. `acao` é o botão do canto; `admin` liga os atalhos que só o dono do sistema tem. */
-export function PainelDaFranquia({ franquia, painel, unidadeId, base, acao, admin = false }: { franquia: Franquia; painel: Painel; unidadeId?: string; base: string; acao: ReactNode; admin?: boolean }) {
+/** A tela inteira. `acao` é o botão do canto; `admin` liga os atalhos que só o dono do sistema tem; `cabecalho={false}` quando a página já mostra o nome (dentro da conta). */
+export function PainelDaFranquia({ franquia, painel, unidadeId, base, acao, admin = false, cabecalho = true }: { franquia: Franquia; painel: Painel; unidadeId?: string; base: string; acao?: ReactNode; admin?: boolean; cabecalho?: boolean }) {
   const { total, antes, porUnidade, colunas, assuntos, horas, temReserva } = painel;
+  const umaSo = unidadeId ?? (franquia.unidades.length === 1 ? franquia.unidades[0].id : undefined);
   const taxa = taxaDeResposta(total);
   const pico = horas.indexOf(Math.max(...horas));
   const maiorAssunto = Math.max(1, ...assuntos.map((a) => a.total));
@@ -81,18 +82,20 @@ export function PainelDaFranquia({ franquia, painel, unidadeId, base, acao, admi
 
   return (
     <>
-      <header className="mb-6 flex items-center justify-between gap-4">
-        <div className="flex min-w-0 items-center gap-3 sm:gap-4">
-          <div className="flex shrink-0 -space-x-4">
-            {franquia.unidades.slice(0, 3).map((u) => <Foto key={u.id} url={u.foto} nome={u.nome} className="h-12 w-12 text-lg ring-4 sm:h-14 sm:w-14 sm:text-xl ring-[#0a0a14]" />)}
+      {cabecalho && (
+        <header className="mb-6 flex items-center justify-between gap-4">
+          <div className="flex min-w-0 items-center gap-3 sm:gap-4">
+            <div className="flex shrink-0 -space-x-4">
+              {franquia.unidades.slice(0, 3).map((u) => <Foto key={u.id} url={u.foto} nome={u.nome} className="h-12 w-12 text-lg ring-4 sm:h-14 sm:w-14 sm:text-xl ring-[#0a0a14]" />)}
+            </div>
+            <div className="min-w-0">
+              <h1 className="break-words text-[22px] font-semibold leading-tight text-white sm:text-3xl">{franquia.nome}</h1>
+              <p className="mt-0.5 text-sm text-neutral-400">{franquia.unidades.length === 1 ? "1 unidade" : `${franquia.unidades.length} unidades`}</p>
+            </div>
           </div>
-          <div className="min-w-0">
-            <h1 className="break-words text-[22px] font-semibold leading-tight text-white sm:text-3xl">{franquia.nome}</h1>
-            <p className="mt-0.5 text-sm text-neutral-400">{franquia.unidades.length === 1 ? "1 unidade" : `${franquia.unidades.length} unidades`}</p>
-          </div>
-        </div>
-        {acao}
-      </header>
+          {acao}
+        </header>
+      )}
 
       <MolduraDoPainel unidades={franquia.unidades.map(({ id, nome, foto }) => ({ id, nome, foto }))} base={base} periodo={painel.periodo} unidadeId={unidadeId ?? ""}>
         <div className="flex flex-col gap-4 lg:gap-5">
@@ -203,7 +206,7 @@ export function PainelDaFranquia({ franquia, painel, unidadeId, base, acao, admi
               </ul>
             </section>
           )}
-          {unidadeId && admin && total.nao_soube > 0 && <a href={`/contas/${unidadeId}/gemini/duvidas`} className="inline-flex min-h-11 items-center text-sm font-medium text-indigo-300 hover:underline">Ensinar o bot a responder o que faltou</a>}
+          {umaSo && admin && total.nao_soube > 0 && <a href={`/contas/${umaSo}/gemini/duvidas`} className="inline-flex min-h-11 items-center text-sm font-medium text-indigo-300 hover:underline">Ensinar o bot a responder o que faltou</a>}
 
           <p className="text-[13px] leading-relaxed text-neutral-400">
             {painel.de === painel.ate ? `Números de ${dataCurta(painel.de)}, até agora.` : `Números de ${dataCurta(painel.de)} a ${dataCurta(painel.ate)}, contando hoje até agora.`}

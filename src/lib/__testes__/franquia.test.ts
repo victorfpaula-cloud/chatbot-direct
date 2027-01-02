@@ -4,7 +4,7 @@ import { gerarHashDeSenha } from "@/lib/funcionarios";
 const cookie = { valor: undefined as string | undefined };
 vi.mock("next/headers", () => ({ cookies: () => ({ get: () => (cookie.valor ? { value: cookie.valor } : undefined) }) }));
 
-import { datasDoPeriodo, montarColunas, montarPainel, resumirPainel, somar, taxaDeResposta, type Franquia, type Numeros } from "@/lib/franquia";
+import { contaComoFranquia, datasDoPeriodo, montarColunas, montarPainel, resumirPainel, somar, taxaDeResposta, type Franquia, type Numeros } from "@/lib/franquia";
 import { entrarNaFranquia, franquiaDaSessao } from "@/lib/franquiaAcesso";
 import { salvarUnidades } from "@/lib/franquiaEdicao";
 import { config } from "@/middleware";
@@ -115,4 +115,15 @@ it("só a área da franquia sai do login do painel; contas e reservas seguem com
   const protege = (caminho: string) => config.matcher.some((m) => new RegExp(`^${m}$`).test(caminho));
   for (const livre of ["/franquia", "/franquia/login", "/api/franquia/login", "/api/franquia/sair"]) expect(protege(livre)).toBe(false);
   for (const fechado of ["/contas", "/contas/franquias", "/contas/franquias/x/editar", "/api/contas/franquias", "/franquias"]) expect(protege(fechado)).toBe(true);
+});
+
+describe("painel de uma conta só", () => {
+  const banco = (linha: unknown) => ({ from: () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: linha, error: null }) }) }) }) }) as any;
+  it("a conta vira um grupo de uma unidade, com o mesmo id", async () => {
+    const f = await contaComoFranquia(banco({ id: "a", page_name: "Casa Modelo", instagram_username: "casa", active: true, foto_perfil_url: null }), "a");
+    expect(f).toEqual({ id: "a", nome: "Casa Modelo", unidades: [{ id: "a", nome: "Casa Modelo", username: "casa", ativa: true, foto: null }] });
+  });
+  it("conta que não existe devolve nada, sem erro", async () => {
+    expect(await contaComoFranquia(banco(null), "x")).toBeNull();
+  });
 });

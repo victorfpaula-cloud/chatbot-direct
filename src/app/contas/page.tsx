@@ -527,6 +527,8 @@ export default async function ContasPage({
               key={f.id}
               className="relative flex flex-col overflow-hidden rounded-2xl border-2 border-indigo-400/30 bg-indigo-500/[0.07] px-5 pb-5 pt-6 shadow-[inset_0_1px_0_rgba(255,255,255,0.05),0_18px_40px_-18px_rgba(0,0,0,0.55)] [backdrop-filter:blur(20px)_url(#vidro-cartao-contas)] [-webkit-backdrop-filter:blur(20px)_url(#vidro-cartao-contas)]"
             >
+              <Link href={`/contas/franquias/${f.id}`} prefetch={false} aria-label={`Abrir o painel de ${f.nome}`} className="absolute inset-0 rounded-2xl focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-300" />
+              <div className="pointer-events-none relative [&_a]:pointer-events-auto flex flex-1 flex-col">
               <div className="flex items-center justify-between gap-3">
                 <div className="flex -space-x-3">
                   {f.unidades.slice(0, 3).map((u) => (
@@ -544,7 +546,7 @@ export default async function ContasPage({
               <ul className="mt-3.5 flex-1 divide-y divide-white/10 border-t border-white/10">
                 {f.unidades.slice(0, 4).map((u) => (
                   <li key={u.id}>
-                    <a href={`/contas/${u.id}/palavras-chave`} className="flex items-center gap-2.5 py-2.5 text-sm text-neutral-200 hover:text-white">
+                    <a href={`/contas/${u.id}/relatorios`} className="flex items-center gap-2.5 py-2.5 text-sm text-neutral-200 hover:text-white">
                       <span className={`h-2 w-2 shrink-0 rounded-full ${u.ativa ? "bg-green-500" : "bg-red-500"}`} />
                       <span className="min-w-0 flex-1 truncate">{u.nome}{!u.ativa && <span className="text-red-400"> (pausada)</span>}</span>
                       <span className="shrink-0 text-neutral-400">{estatisticasPorConta.get(u.id)?.respondidas ?? 0} hoje</span>
@@ -556,6 +558,7 @@ export default async function ContasPage({
               <div className="mt-3.5 grid grid-cols-2 gap-2">
                 <Link href={`/contas/franquias/${f.id}`} className="rounded-lg bg-indigo-500 px-3 py-2 text-center text-xs font-semibold text-white hover:bg-indigo-400">Ver painel</Link>
                 <Link href={`/contas?franquia=${f.id}`} className="rounded-lg border border-white/10 bg-white/[0.04] px-3 py-2 text-center text-xs font-medium text-neutral-300 hover:bg-white/10">Abrir unidades</Link>
+              </div>
               </div>
             </div>
           );
@@ -587,7 +590,11 @@ export default async function ContasPage({
               {/* Faixa colorida no topo do cartão — índigo (cor principal) ativa, vermelha (vidro) pausada, vermelha sólida com erro hoje. */}
               <span className={`absolute inset-x-0 top-0 h-1 ${corDaFaixa(conta, stats)}`} />
 
-              <div className="flex flex-col px-5 pb-5">
+              {/* O cartão inteiro abre a conta. O link fica por baixo; por cima, só o que tem destino
+                  próprio (atendimentos, Stories, produtos ativos, menu) recebe o toque. */}
+              <a href={`/contas/${conta.id}/relatorios`} aria-label={`Abrir ${conta.page_name}`} className="absolute inset-0 rounded-2xl focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-300" />
+
+              <div className="pointer-events-none relative [&_a]:pointer-events-auto flex flex-col px-5 pb-5">
                 {/* Faixa 1: cabeçalho — avatar, status, nome. Pausada: fica apagada (mesmo
                     espírito do cartão de reserva já confirmada, "sem vida") — só o rodapé, lá
                     embaixo, continua com destaque de verdade. */}
@@ -616,17 +623,13 @@ export default async function ContasPage({
                     </span>
                   </div>
 
-                  {/* Nome/@usuário levam direto pra Configurações gerais — atalho mais rápido
-                      que sempre ter que descer até o botão do rodapé. min-h reserva o espaço de
-                      2 linhas mesmo quando o nome cabe numa linha só, assim todo cartão fica com
-                      a mesma altura, tenha nome curto ou comprido; se o nome for maior que 2
-                      linhas, corta com "..." (line-clamp-2) em vez de esticar o cartão. */}
-                  <a href={`/contas/${conta.id}/palavras-chave`} className="mt-4 block">
-                    <p className="line-clamp-2 min-h-[2.5rem] font-medium leading-tight text-neutral-100 hover:text-white">
+                  {/* min-h reserva 2 linhas: todo cartão fica com a mesma altura, com nome curto ou comprido. */}
+                  <div className="mt-4">
+                    <p className="line-clamp-2 min-h-[2.5rem] font-medium leading-tight text-neutral-100 group-hover:text-white">
                       {conta.page_name}
                     </p>
                     <p className="text-sm text-neutral-500">@{conta.instagram_username}</p>
-                  </a>
+                  </div>
                 </div>
 
                 {/* Faixa 2: métricas de hoje, sempre duas caixinhas do MESMO tamanho lado a lado
@@ -716,7 +719,7 @@ export default async function ContasPage({
                 </div>
 
                 {/* Faixa 3: produtos contratados. */}
-                <div className={`mt-3.5 ${fade}`}>
+                <div className={`pointer-events-auto mt-3.5 ${fade}`}>
                   <ChavesDeServico
                     contaId={conta.id}
                     tipoNegocio={conta.tipo_negocio}
@@ -731,24 +734,18 @@ export default async function ContasPage({
                   />
                 </div>
 
-                {/* Faixa 4 (rodapé): FORA do wrapper apagado acima — continua com destaque de
-                    verdade mesmo numa conta pausada. Reservas/Pausar/Excluir (ações menos usadas
-                    no dia a dia, e que tinham alturas diferentes de cartão pra cartão) ficam
-                    dentro do menu "⋯"; só "Configurações gerais" continua como botão sempre à
-                    vista. */}
-                <div className="mt-3.5 flex items-center gap-2 border-t border-white/10 pt-3.5">
-                  <a
-                    href={`/contas/${conta.id}/palavras-chave`}
-                    className="flex-1 rounded-lg border border-white/10 bg-white/[0.04] px-3 py-2 text-center text-xs font-medium text-neutral-300 hover:bg-white/10"
-                  >
-                    Configurações gerais
-                  </a>
+                {/* Faixa 4 (rodapé): fora do apagado acima, com destaque mesmo numa conta pausada. As ações
+                    menos usadas ficam no menu "⋯". */}
+                <div className="mt-3.5 flex items-center justify-between gap-2 border-t border-white/10 pt-3.5">
+                  <span aria-hidden="true" className="text-sm font-medium text-indigo-300 group-hover:text-indigo-200">Abrir conta</span>
+                  <div className="pointer-events-auto">
                   <MenuDeAcoesDaConta
                     contaId={conta.id}
                     ativo={conta.active}
                     reservaHabilitada={servicos.reserva}
                     storiesHabilitado={servicos.stories}
                   />
+                  </div>
                 </div>
               </div>
             </div>

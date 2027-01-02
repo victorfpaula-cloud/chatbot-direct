@@ -1,8 +1,9 @@
 import { criarClienteAdmin } from "@/lib/supabase/admin";
-import { montarRelatorio, resumirResultado } from "@/lib/relatorioSemanal";
+import { montarRelatorio } from "@/lib/relatorioSemanal";
+import { contaComoFranquia, lerPeriodo, montarPainel, resumirPainel } from "@/lib/franquia";
+import { Bloco, PainelDaFranquia } from "@/app/franquia/pecas/PainelDaFranquia";
 import { hojeEmSaoPauloISO, ultimosDiasEmSaoPauloISO } from "@/lib/datas";
 import { BotaoCopiar } from "@/app/contas/BotaoCopiar";
-import { CartaoDeSecao } from "../CartaoDeSecao";
 import {
   CLASSE_RÓTULO,
   CLASSE_AJUDA,
@@ -14,8 +15,6 @@ import {
 import EmailsDeRelatorioEditor from "./EmailsDeRelatorioEditor";
 
 export const dynamic = "force-dynamic";
-
-const PERIODOS = [7, 15, 30] as const;
 
 // O resumo por dia (chatbot_resumo_diario) começou aqui: só esse primeiro mês é incompleto.
 const PRIMEIRO_DIA_DO_RESUMO = "2026-11-24";
@@ -57,13 +56,6 @@ function observacaoDoMes(iso: string): string | null {
   return mes === PRIMEIRO_DIA_DO_RESUMO.slice(0, 7) ? `a partir de ${formatarDataCurta(PRIMEIRO_DIA_DO_RESUMO)}` : null;
 }
 
-function formatarDuracao(segundos: number): string {
-  if (segundos < 60) return `${segundos}s`;
-  const minutos = Math.floor(segundos / 60);
-  const resto = segundos % 60;
-  return resto > 0 ? `${minutos}min ${resto}s` : `${minutos}min`;
-}
-
 function NumeroDoMes({ valor, rotulo, detalhe }: { valor: number; rotulo: string; detalhe?: string }) {
   return (
     <div>
@@ -79,67 +71,163 @@ export default async function RelatoriosPage({
   searchParams,
 }: {
   params: { id: string };
-  searchParams: { erro?: string; salvo?: string; enviado?: string; dias?: string };
+  searchParams: { erro?: string; salvo?: string; enviado?: string; periodo?: string };
 }) {
   const admin = criarClienteAdmin();
-  const diasBruto = parseInt(searchParams.dias ?? "30", 10);
-  const dias = (PERIODOS as readonly number[]).includes(diasBruto) ? diasBruto : 30;
+  const periodo = lerPeriodo(searchParams.periodo);
+  // A lista de conversas só existe por 30 dias; os períodos maiores do painel vêm dos números guardados.
+  const dias = periodo === "hoje" ? 1 : periodo === "7" ? 7 : 30;
 
-  const [{ data: config }, relatorio, { data: meses, error: erroNosMeses }] = await Promise.all([
+  const [{ data: daConta }, { data: config }, { data: meses, error: erroNosMeses }, conta, relatorio] = await Promise.all([
+    admin.from("chatbot_accounts").select("shoppinghub").eq("id", params.id).maybeSingle(),
     admin
       .from("chatbot_account_settings")
       .select("relatorio_email, relatorio_habilitado, relatorio_ultimo_envio_em")
       .eq("account_id", params.id)
       .maybeSingle(),
-    montarRelatorio(admin, params.id, ultimosDiasEmSaoPauloISO(dias)),
     admin
       .from("chatbot_resumo_mensal")
       .select("mes, pessoas, mensagens, reservas, reservas_pessoas")
       .eq("account_id", params.id)
       .order("mes", { ascending: false }),
+    contaComoFranquia(admin, params.id)
+      .then(async (c) => c && { franquia: c, painel: await montarPainel(admin, c, periodo) })
+      .catch((erro) => {
+        console.error("Falha ao montar o painel da conta:", erro);
+        return null;
+      }),
+    montarRelatorio(admin, params.id, ultimosDiasEmSaoPauloISO(dias)),
   ]);
   // Extra da tela: se falhar, some só essa parte.
   if (erroNosMeses) console.error("Falha ao buscar o resumo mês a mês:", erroNosMeses);
 
+  if (daConta?.shoppinghub) {
+    return <p className="text-sm text-neutral-400">Esta conta é respondida pelo aplicativo do shopping. As conversas e os números dela ficam lá.</p>;
+  }
+
+  const maisCheio = relatorio.diaComMaisMensagens;
+  const resumo = conta && conta.painel.total.mensagens > 0 ? resumirPainel(conta.painel) : null;
+
   return (
-    <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h2 className="text-xl font-semibold text-neutral-50">Relatórios</h2>
-          <p className="mt-1.5 text-sm text-neutral-400">
-            Atendimentos, mensagens{relatorio.reservaHabilitada ? ", reservas" : ""}
-            {relatorio.storiesHabilitado ? " e Stories publicados" : ""} — cadastre um e-mail pra
-            receber automaticamente toda segunda-feira, ou mande na hora pelo botão abaixo.
-          </p>
-        </div>
-
-        <div className="flex gap-1 rounded-xl border border-white/10 bg-white/[0.03] p-1">
-          {PERIODOS.map((p) => (
-            <a
-              key={p}
-              href={`/contas/${params.id}/relatorios?dias=${p}`}
-              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
-                p === dias ? "bg-indigo-500 text-white" : "text-neutral-400 hover:text-neutral-200"
-              }`}
-            >
-              {p} dias
-            </a>
-          ))}
-        </div>
-      </div>
-
+    <div className="flex flex-col gap-4 lg:gap-5">
       {searchParams.salvo && <div className={CLASSE_AVISO_SALVO}>Configuração salva.</div>}
       {searchParams.enviado && <div className={CLASSE_AVISO_SALVO}>Relatório enviado.</div>}
       {searchParams.erro && <div className={CLASSE_AVISO_ERRO}>{searchParams.erro}</div>}
 
-      {relatorio.totalRespondidas > 0 && (
-        <CartaoDeSecao titulo="O que o bot fez pela casa">
-          <p className="max-w-prose text-pretty text-[17px] leading-relaxed text-neutral-100">{resumirResultado(relatorio)}</p>
-          <div className="self-start"><BotaoCopiar texto={resumirResultado(relatorio)} rotulo="Copiar para mandar ao dono" /></div>
-        </CartaoDeSecao>
+      {conta ? (
+        <PainelDaFranquia franquia={conta.franquia} painel={conta.painel} base={`/contas/${params.id}/relatorios`} admin cabecalho={false} />
+      ) : (
+        <div className={CLASSE_AVISO_ERRO}>Não deu para carregar os números agora. Atualize a página em um minuto.</div>
       )}
 
-      <CartaoDeSecao titulo="Envio por e-mail">
+      <div className="grid gap-4 lg:grid-cols-12 lg:gap-5">
+      {resumo && (
+        <Bloco titulo="Resumo para mandar ao dono" className={meses?.length ? "lg:col-span-5" : "lg:col-span-12"}>
+          <p className="max-w-prose text-pretty text-[17px] leading-relaxed text-neutral-100">{resumo}</p>
+          <div className="mt-5 self-start"><BotaoCopiar texto={resumo} rotulo="Copiar resumo" /></div>
+        </Bloco>
+      )}
+
+      {meses && meses.length > 0 && (
+        <Bloco className={resumo ? "lg:col-span-7" : "lg:col-span-12"} titulo="Mês a mês" apoio="Esses números ficam guardados, mesmo depois que as conversas saem do histórico.">
+          <div className="divide-y divide-white/5 rounded-xl border border-white/10 bg-white/[0.02]">
+            {meses.map((m) => {
+              const observacao = observacaoDoMes(m.mes);
+              return (
+                <div key={m.mes} className="px-4 py-3 sm:flex sm:items-center sm:justify-between sm:gap-4">
+                  <p className="text-sm font-semibold text-neutral-200">
+                    {formatarMes(m.mes)}
+                    {observacao && <span className="ml-2 text-xs font-normal text-neutral-500 lg:ml-0 lg:block">{observacao}</span>}
+                  </p>
+                  <div className="mt-2 grid grid-cols-3 gap-3 sm:mt-0 sm:w-72 sm:shrink-0">
+                    <NumeroDoMes valor={m.pessoas} rotulo={m.pessoas === 1 ? "pessoa" : "pessoas"} />
+                    <NumeroDoMes valor={m.mensagens} rotulo={m.mensagens === 1 ? "mensagem" : "mensagens"} />
+                    {relatorio.reservaHabilitada && (
+                      <NumeroDoMes
+                        valor={m.reservas}
+                        rotulo={m.reservas === 1 ? "reserva" : "reservas"}
+                        detalhe={`${m.reservas_pessoas} ${m.reservas_pessoas === 1 ? "pessoa" : "pessoas"}`}
+                      />
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </Bloco>
+      )}
+      </div>
+
+      <Bloco
+        titulo="Quem chamou"
+        apoio={[
+          dias === 1 ? "Hoje." : `Últimos ${dias} dias, de ${formatarDataCurta(relatorio.inicioISO)} a ${formatarDataCurta(relatorio.fimISO)}.`,
+          dias > 1 && maisCheio ? `Média de ${relatorio.mediaMensagensPorDia.toLocaleString("pt-BR")} mensagens por dia; o dia mais movimentado foi ${formatarDataCurta(maisCheio.dataISO)}, com ${maisCheio.total}.` : "",
+          relatorio.totalComErro > 0 ? `${relatorio.totalComErro} com erro.` : "",
+          "Os horários são da primeira mensagem de cada pessoa e da nossa resposta.",
+        ].filter(Boolean).join(" ")}
+      >
+        {relatorio.atendimentos.length === 0 ? (
+          <p className={CLASSE_AJUDA}>Nenhum atendimento nesse período.</p>
+        ) : (
+          <div className="max-h-96 overflow-y-auto rounded-xl border border-white/10">
+            <table className="w-full text-left text-sm">
+              <thead className="sticky top-0 bg-neutral-950/95 text-[11px] uppercase tracking-wide text-neutral-500">
+                <tr>
+                  <th className="px-3 py-2 font-semibold">Cliente</th>
+                  <th className="hidden px-3 py-2 font-semibold sm:table-cell">Dia</th>
+                  <th className="px-3 py-2 font-semibold">Chegou</th>
+                  <th className="hidden px-3 py-2 font-semibold sm:table-cell">Resposta</th>
+                  <th className="px-3 py-2 text-right font-semibold"><span className="sm:hidden">Msgs</span><span className="hidden sm:inline">Mensagens</span></th>
+                </tr>
+              </thead>
+              <tbody>
+                {relatorio.atendimentos.map((a, i) => (
+                  <tr key={i} className="border-t border-white/5">
+                    <td className="break-words px-3 py-2 text-neutral-200">
+                      {a.clienteNome ?? "Cliente"}
+                      {a.clienteUsername ? <span className="block break-all text-[13px] text-neutral-500 sm:inline sm:text-sm"> @{a.clienteUsername}</span> : null}
+                      {a.teveErro && (
+                        <span className="ml-2 rounded-full border border-red-900 bg-red-950 px-1.5 py-0.5 text-[10px] text-red-300">
+                          erro
+                        </span>
+                      )}
+                    </td>
+                    <td className="hidden whitespace-nowrap px-3 py-2 text-neutral-400 sm:table-cell">{formatarDataCurta(a.diaISO)}</td>
+                    <td className="whitespace-nowrap px-3 py-2 text-neutral-400">
+                      <span className="sm:hidden">{formatarDataCurta(a.diaISO)} </span>
+                      {a.horarioMensagem ? formatarHora(a.horarioMensagem) : "—"}
+                    </td>
+                    <td className="hidden whitespace-nowrap px-3 py-2 text-neutral-400 sm:table-cell">{formatarHora(a.horarioResposta)}</td>
+                    <td className="px-3 py-2 text-right text-neutral-300">{a.totalMensagens}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Bloco>
+
+      {relatorio.storiesConectado && relatorio.storiesPorDia && relatorio.storiesPorDia.length > 0 && (
+        <Bloco
+          titulo="Stories publicados por dia"
+          apoio={`${relatorio.totalStoriesPublicados} publicados${(relatorio.totalStoriesComErro ?? 0) > 0 ? `, ${relatorio.totalStoriesComErro} com erro` : ""}.`}
+        >
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+              {relatorio.storiesPorDia.map((s) => (
+                <div
+                  key={s.dataISO}
+                  className="flex items-center justify-between gap-2 rounded-lg border border-white/10 bg-white/[0.02] px-3 py-2 text-sm"
+                >
+                  <span className="text-neutral-300">{formatarDataCurta(s.dataISO)}</span>
+                  <span className="font-semibold text-neutral-100">{s.total}</span>
+                </div>
+              ))}
+            </div>
+        </Bloco>
+      )}
+
+      <Bloco titulo="Relatório por e-mail" apoio="O mesmo resumo, com atendimentos, mensagens e reservas, direto na caixa de entrada.">
         <form action="/api/contas/relatorio-config" method="POST" className="flex flex-col gap-4">
           <input type="hidden" name="account_id" value={params.id} />
 
@@ -170,203 +258,23 @@ export default async function RelatoriosPage({
           </div>
         </form>
 
-        <form action="/api/contas/relatorio-enviar" method="POST" className="mt-1">
+        <form action="/api/contas/relatorio-enviar" method="POST" className="mt-4">
           <input type="hidden" name="account_id" value={params.id} />
-          <input type="hidden" name="dias" value={dias} />
-          <button
-            type="submit"
-            className="rounded-xl border border-white/10 bg-white/[0.04] px-5 py-2.5 text-sm font-semibold text-neutral-200 transition hover:border-white/25 hover:bg-white/10"
-          >
-            Enviar agora (últimos {dias} dias — {formatarDataCurta(relatorio.inicioISO)} a{" "}
-            {formatarDataCurta(relatorio.fimISO)})
-          </button>
+          <div className="flex flex-wrap gap-2">
+            {[7, 30].map((d) => (
+              <button
+                key={d}
+                type="submit"
+                name="dias"
+                value={d}
+                className="rounded-xl border border-white/10 bg-white/[0.04] px-5 py-2.5 text-sm font-semibold text-neutral-200 transition hover:border-white/25 hover:bg-white/10"
+              >
+                Enviar agora: {d} dias
+              </button>
+            ))}
+          </div>
         </form>
-      </CartaoDeSecao>
-
-      <CartaoDeSecao
-        titulo="Prévia do relatório"
-        descricao={`Últimos ${dias} dias — ${formatarDataCurta(relatorio.inicioISO)} a ${formatarDataCurta(relatorio.fimISO)} — mesmos dados que vão no e-mail.`}
-      >
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-          <div className="rounded-xl border border-white/10 bg-white/[0.03] px-4 py-3">
-            <p className="text-[11px] font-semibold uppercase tracking-wide text-neutral-500">Atendimentos</p>
-            <p className="mt-1 text-2xl font-bold text-neutral-50">{relatorio.totalAtendimentos}</p>
-          </div>
-          <div className="rounded-xl border border-white/10 bg-white/[0.03] px-4 py-3">
-            <p className="text-[11px] font-semibold uppercase tracking-wide text-neutral-500">Mensagens</p>
-            <p className="mt-1 text-2xl font-bold text-neutral-50">{relatorio.totalMensagens}</p>
-          </div>
-          {relatorio.reservaHabilitada && (
-            <div className="rounded-xl border border-white/10 bg-emerald-500/[0.06] px-4 py-3">
-              <p className="text-[11px] font-semibold uppercase tracking-wide text-neutral-500">Reservas</p>
-              <div className="mt-1 flex items-baseline gap-4">
-                <div>
-                  <p className="text-2xl font-bold text-neutral-50">{relatorio.totalReservas}</p>
-                  <p className="mt-0.5 text-xs text-neutral-500">reservas</p>
-                </div>
-                <div>
-                  <p className="text-2xl font-bold text-neutral-50">{relatorio.totalPessoasReservas}</p>
-                  <p className="mt-0.5 text-xs text-neutral-500">pessoas</p>
-                </div>
-              </div>
-            </div>
-          )}
-          {relatorio.storiesHabilitado && relatorio.storiesConectado && (
-            <div className="rounded-xl border border-white/10 bg-amber-500/[0.06] px-4 py-3">
-              <p className="text-[11px] font-semibold uppercase tracking-wide text-neutral-500">
-                Stories publicados
-              </p>
-              <p className="mt-1 text-2xl font-bold text-neutral-50">{relatorio.totalStoriesPublicados}</p>
-              {(relatorio.totalStoriesComErro ?? 0) > 0 && (
-                <p className="mt-0.5 text-xs font-medium text-red-400">
-                  {relatorio.totalStoriesComErro} com erro
-                </p>
-              )}
-            </div>
-          )}
-        </div>
-
-        <div className="mt-2 grid grid-cols-2 gap-3 sm:grid-cols-4">
-          <div className="rounded-xl border border-white/10 bg-white/[0.03] px-4 py-3">
-            <p className="text-[11px] font-semibold uppercase tracking-wide text-neutral-500">Média por dia</p>
-            <p className="mt-1 text-2xl font-bold text-neutral-50">{relatorio.mediaMensagensPorDia}</p>
-            <p className="mt-0.5 text-xs text-neutral-500">mensagens/dia</p>
-          </div>
-          <div className="rounded-xl border border-white/10 bg-white/[0.03] px-4 py-3">
-            <p className="text-[11px] font-semibold uppercase tracking-wide text-neutral-500">Dia mais movimentado</p>
-            {relatorio.diaComMaisMensagens ? (
-              <>
-                <p className="mt-1 text-2xl font-bold text-neutral-50">{relatorio.diaComMaisMensagens.total}</p>
-                <p className="mt-0.5 text-xs text-neutral-500">
-                  mensagens em {formatarDataCurta(relatorio.diaComMaisMensagens.dataISO)}
-                </p>
-              </>
-            ) : (
-              <p className="mt-1 text-sm text-neutral-500">Sem mensagens no período.</p>
-            )}
-          </div>
-          <div className="rounded-xl border border-white/10 bg-white/[0.03] px-4 py-3">
-            <p className="text-[11px] font-semibold uppercase tracking-wide text-neutral-500">Tempo médio de resposta</p>
-            {relatorio.tempoMedioDeRespostaSegundos !== null ? (
-              <p className="mt-1 text-2xl font-bold text-neutral-50">
-                {formatarDuracao(relatorio.tempoMedioDeRespostaSegundos)}
-              </p>
-            ) : (
-              <p className="mt-1 text-sm text-neutral-500">Ainda sem dados.</p>
-            )}
-          </div>
-          <div
-            className={`rounded-xl border border-white/10 px-4 py-3 ${
-              relatorio.totalComErro > 0 ? "bg-red-500/[0.06]" : "bg-white/[0.03]"
-            }`}
-          >
-            <p className="text-[11px] font-semibold uppercase tracking-wide text-neutral-500">Atendimentos com erro</p>
-            <p
-              className={`mt-1 text-2xl font-bold ${
-                relatorio.totalComErro > 0 ? "text-red-400" : "text-neutral-50"
-              }`}
-            >
-              {relatorio.totalComErro}
-            </p>
-          </div>
-        </div>
-      </CartaoDeSecao>
-
-      {meses && meses.length > 0 && (
-        <CartaoDeSecao titulo="Mês a mês" descricao="Esses números ficam guardados, mesmo depois que as conversas saem do histórico.">
-          <div className="divide-y divide-white/5 rounded-xl border border-white/10 bg-white/[0.02]">
-            {meses.map((m) => {
-              const observacao = observacaoDoMes(m.mes);
-              return (
-                <div key={m.mes} className="px-4 py-3 sm:flex sm:items-center sm:justify-between sm:gap-4">
-                  <p className="text-sm font-semibold text-neutral-200">
-                    {formatarMes(m.mes)}
-                    {observacao && <span className="text-xs font-normal text-neutral-500"> · {observacao}</span>}
-                  </p>
-                  <div className="mt-2 grid grid-cols-3 gap-3 sm:mt-0 sm:w-80">
-                    <NumeroDoMes valor={m.pessoas} rotulo={m.pessoas === 1 ? "pessoa" : "pessoas"} />
-                    <NumeroDoMes valor={m.mensagens} rotulo={m.mensagens === 1 ? "mensagem" : "mensagens"} />
-                    {relatorio.reservaHabilitada && (
-                      <NumeroDoMes
-                        valor={m.reservas}
-                        rotulo={m.reservas === 1 ? "reserva" : "reservas"}
-                        detalhe={`${m.reservas_pessoas} ${m.reservas_pessoas === 1 ? "pessoa" : "pessoas"}`}
-                      />
-                    )}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </CartaoDeSecao>
-      )}
-
-      <CartaoDeSecao
-        titulo="Atendimentos detalhados"
-        descricao={`${relatorio.totalAtendimentos} clientes · ${relatorio.totalMensagens} mensagens no total — horário da primeira mensagem de cada cliente e da nossa resposta.`}
-      >
-        {relatorio.atendimentos.length === 0 ? (
-          <p className={CLASSE_AJUDA}>Nenhum atendimento nesse período.</p>
-        ) : (
-          <div className="max-h-96 overflow-y-auto rounded-xl border border-white/10">
-            <table className="w-full text-left text-sm">
-              <thead className="sticky top-0 bg-neutral-950/95 text-[11px] uppercase tracking-wide text-neutral-500">
-                <tr>
-                  <th className="px-3 py-2 font-semibold">Cliente</th>
-                  <th className="px-3 py-2 font-semibold">Dia</th>
-                  <th className="px-3 py-2 font-semibold">Mensagem</th>
-                  <th className="px-3 py-2 font-semibold">Resposta</th>
-                  <th className="px-3 py-2 text-right font-semibold">Mensagens</th>
-                </tr>
-              </thead>
-              <tbody>
-                {relatorio.atendimentos.map((a, i) => (
-                  <tr key={i} className="border-t border-white/5">
-                    <td className="px-3 py-2 text-neutral-200">
-                      {a.clienteNome ?? "Cliente"}
-                      {a.clienteUsername ? <span className="text-neutral-500"> · @{a.clienteUsername}</span> : null}
-                      {a.teveErro && (
-                        <span className="ml-2 rounded-full border border-red-900 bg-red-950 px-1.5 py-0.5 text-[10px] text-red-300">
-                          erro
-                        </span>
-                      )}
-                    </td>
-                    <td className="whitespace-nowrap px-3 py-2 text-neutral-400">{formatarDataCurta(a.diaISO)}</td>
-                    <td className="whitespace-nowrap px-3 py-2 text-neutral-400">
-                      {a.horarioMensagem ? formatarHora(a.horarioMensagem) : "—"}
-                    </td>
-                    <td className="whitespace-nowrap px-3 py-2 text-neutral-400">{formatarHora(a.horarioResposta)}</td>
-                    <td className="px-3 py-2 text-right text-neutral-300">{a.totalMensagens}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </CartaoDeSecao>
-
-      {relatorio.storiesHabilitado && relatorio.storiesConectado && (
-        <CartaoDeSecao
-          titulo="Stories publicados por dia"
-          descricao={`${relatorio.totalStoriesPublicados} publicados${(relatorio.totalStoriesComErro ?? 0) > 0 ? `, ${relatorio.totalStoriesComErro} com erro` : ""}.`}
-        >
-          {!relatorio.storiesPorDia || relatorio.storiesPorDia.length === 0 ? (
-            <p className={CLASSE_AJUDA}>Nenhum Story publicado nesse período.</p>
-          ) : (
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-              {relatorio.storiesPorDia.map((s) => (
-                <div
-                  key={s.dataISO}
-                  className="flex items-center justify-between gap-2 rounded-lg border border-white/10 bg-white/[0.02] px-3 py-2 text-sm"
-                >
-                  <span className="text-neutral-300">{formatarDataCurta(s.dataISO)}</span>
-                  <span className="font-semibold text-neutral-100">{s.total}</span>
-                </div>
-              ))}
-            </div>
-          )}
-        </CartaoDeSecao>
-      )}
+      </Bloco>
     </div>
   );
 }

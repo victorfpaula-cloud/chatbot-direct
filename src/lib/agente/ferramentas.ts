@@ -1,4 +1,4 @@
-import { buscarFranquias, foraDoHorario, lerPeriodo, montarPainel, resumirPainel, taxaDeResposta, tempoMedio } from "@/lib/franquia";
+import { buscarFranquias, contaComoFranquia, foraDoHorario, lerPeriodo, montarPainel, resumirPainel, taxaDeResposta, tempoMedio } from "@/lib/franquia";
 import { salvarUnidades } from "@/lib/franquiaEdicao";
 import { CAMPOS_DA_BASE, limparFicha } from "@/lib/baseDoBot";
 import { COLUNAS_DO_CADASTRO, criarCadastro, linkDoCadastro, type Cadastro } from "@/lib/cadastros";
@@ -352,6 +352,14 @@ export const FERRAMENTAS: Ferramenta[] = [
       if (p.unidade_id && !f.unidades.some((u) => u.id === p.unidade_id)) throw new Error("essa unidade não é desta franquia.");
       const painel = await montarPainel(a, f, lerPeriodo(p.periodo ? String(p.periodo) : undefined), p.unidade_id ? String(p.unidade_id) : undefined);
       return { resumo: resumirPainel(painel), taxa_de_resposta_pct: taxaDeResposta(painel.total), fora_do_horario_pct: foraDoHorario(painel.total), tempo_medio_segundos: tempoMedio(painel.total), ...painel };
+    } },
+  { name: "ver_painel_conta", escrita: false, description: "Os mesmos números do painel, para uma conta só (de franquia ou não): mensagens, pessoas, respondidas, tempo de resposta, assuntos mais perguntados, horários e reservas. periodo: hoje, 7, 30, 3m ou 12m.",
+    inputSchema: obj({ account_id: uuid, periodo: { type: "string", enum: ["hoje", "7", "30", "3m", "12m"] } }, ["account_id"]),
+    executar: async (a, p) => {
+      const f = await contaComoFranquia(a, String(p.account_id));
+      if (!f) throw new Error("conta não encontrada.");
+      const { porUnidade: _, ...painel } = await montarPainel(a, f, lerPeriodo(p.periodo ? String(p.periodo) : undefined));
+      return { conta: f.nome, resumo: resumirPainel({ ...painel, porUnidade: [] }), taxa_de_resposta_pct: taxaDeResposta(painel.total), fora_do_horario_pct: foraDoHorario(painel.total), tempo_medio_segundos: tempoMedio(painel.total), ...painel };
     } },
   { name: "listar_cadastros", escrita: false, description: "Clientes novos: link que o dono preenche, situação e o que ele já respondeu.",
     inputSchema: obj({}),

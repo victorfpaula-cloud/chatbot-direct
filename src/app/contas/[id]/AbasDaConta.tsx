@@ -2,6 +2,12 @@
 
 import { usePathname } from "next/navigation";
 
+// O endereço continua /relatorios: e-mails e links antigos apontam para lá.
+const ABAS_INICIAIS = [
+  { segmento: "relatorios", rotulo: "Painel" },
+  { segmento: "atendimentos", rotulo: "Atendimentos" },
+];
+
 const ABAS_POR_SERVICO = [
   { segmento: "gemini", rotulo: "Base do bot", chave: "directHabilitado" as const },
   { segmento: "palavras-chave", rotulo: "Palavras-chave", chave: "directHabilitado" as const },
@@ -13,8 +19,6 @@ const ABAS_POR_SERVICO = [
 ];
 
 const ABAS_FINAIS = [
-  { segmento: "atendimentos", rotulo: "Atendimentos" },
-  { segmento: "relatorios", rotulo: "Relatórios" },
   { segmento: "ignorados", rotulo: "Ignorados" },
   { segmento: "funcionarios", rotulo: "Funcionários" },
 ];
@@ -59,7 +63,7 @@ export default function AbasDaConta({
     whatsappHabilitado,
   };
 
-  const abas = [...ABAS_POR_SERVICO.filter((aba) => flags[aba.chave]), ...ABAS_FINAIS];
+  const abas = [...ABAS_INICIAIS, ...ABAS_POR_SERVICO.filter((aba) => flags[aba.chave]), ...ABAS_FINAIS];
 
   return (
     // Sem backdrop-filter aqui de propósito — essa barra já vive DENTRO do shell da conta (ver
@@ -73,7 +77,7 @@ export default function AbasDaConta({
 
         return (
           <span key={aba.segmento} className="contents">
-            {aba.segmento === "atendimentos" && i > 0 ? <span aria-hidden="true" className="mx-1 hidden h-5 w-px bg-neutral-700 sm:block" /> : null}
+            {i === ABAS_INICIAIS.length || aba.segmento === "ignorados" ? <span aria-hidden="true" className="mx-1 hidden h-5 w-px bg-neutral-700 sm:block" /> : null}
           <a
             href={href}
             // px/text um pouco mais enxutos que antes (era px-3 text-sm) — combinado com o max-w
