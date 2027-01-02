@@ -21,7 +21,7 @@ export default async function PainelDaFranquiaPage({ params, searchParams }: { p
     <main className="mx-auto max-w-6xl px-4 py-6 sm:px-8 sm:py-10">
       <Link href="/contas" className="text-sm text-neutral-400 hover:text-neutral-300">&larr; Voltar pras contas</Link>
       <div className="mt-5" />
-      {painel ? <PainelDaFranquia franquia={franquia} painel={painel} unidadeId={unidadeId} base={`/contas/franquias/${franquia.id}`} admin acao={acao} /> : (
+      {painel ? <PainelDaFranquia franquia={franquia} painel={painel} unidadeId={unidadeId} base={`/contas/franquias/${franquia.id}`} pdf={`/api/contas/relatorio-pdf?franquia=${franquia.id}`} admin acao={acao} /> : (
         <p className="text-neutral-400">{franquia.nome} ainda não tem unidades. Escolha quais são em <Link href={`/contas/franquias/${franquia.id}/editar`} className="text-indigo-300 underline">Editar</Link> para ver os números.</p>
       )}
     </main>

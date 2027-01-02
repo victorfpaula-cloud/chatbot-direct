@@ -66,21 +66,6 @@ export function foraDoHorarioComercial(iso: string): boolean {
   return ["Sat", "Sun"].includes(valor("weekday")) || hora < 9 || hora >= 18;
 }
 
-/** O resultado em frases, para mandar ao dono ou mostrar a um cliente novo. */
-export function resumirResultado(r: Relatorio): string {
-  const n = (v: number) => v.toLocaleString("pt-BR");
-  const pct = r.totalRespondidas > 0 ? Math.round((r.respondidasForaDoHorario / r.totalRespondidas) * 100) : 0;
-  const frases = [
-    `Nos últimos ${r.totalDias} dias, o atendimento automático conversou com ${n(r.totalAtendimentos)} ${r.totalAtendimentos === 1 ? "pessoa" : "pessoas"} e respondeu ${n(r.totalRespondidas)} ${r.totalRespondidas === 1 ? "mensagem" : "mensagens"}.`,
-  ];
-  if (pct === 100) frases.push("Todas chegaram à noite, cedo ou no fim de semana.");
-  else if (pct > 0) frases.push(`De cada 100 mensagens respondidas, ${pct} chegaram à noite, cedo ou no fim de semana.`);
-  if (r.reservaHabilitada && r.totalReservas) {
-    frases.push(`${r.totalReservas === 1 ? "Entrou" : "Entraram"} ${n(r.totalReservas)} ${r.totalReservas === 1 ? "reserva" : "reservas"}, para ${n(r.totalPessoasReservas ?? 0)} pessoas.`);
-  }
-  return frases.join(" ");
-}
-
 /**
  * Monta o relatório (atendimentos, mensagens, reservas e — se a conta tiver o Agendador de
  * Stories — Stories publicados) de uma conta, pra um período de dias civis de São Paulo

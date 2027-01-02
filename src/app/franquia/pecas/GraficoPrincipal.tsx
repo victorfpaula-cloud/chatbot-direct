@@ -1,29 +1,8 @@
 "use client";
 
 import { useId, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
+import { curva, marcasDoEixo, n, type PontoDoGrafico } from "./desenho";
 
-export type PontoDoGrafico = { curto: string; titulo: string; recebidas: number; respondidas: number | null; reservas: number | null };
-
-const n = (v: number) => v.toLocaleString("pt-BR");
-
-/** Curva que passa por todos os pontos sem subir além deles (monótona). */
-function curva(pontos: [number, number][]): string {
-  if (pontos.length < 2) return "";
-  // Com poucos pontos a curva inventaria um meio de caminho que não existe.
-  if (pontos.length < 6) return `M${pontos.map((p) => p.join(" ")).join("L")}`;
-  const inclinacao = pontos.slice(1).map(([x, y], i) => (y - pontos[i][1]) / (x - pontos[i][0]));
-  const tangente = pontos.map((_, i) => {
-    const a = inclinacao[i - 1], b = inclinacao[i];
-    if (a === undefined) return b;
-    if (b === undefined) return a;
-    return a * b <= 0 ? 0 : (2 * a * b) / (a + b);
-  });
-  return pontos.slice(1).reduce((d, [x, y], i) => {
-    const [x0, y0] = pontos[i];
-    const h = (x - x0) / 3;
-    return `${d}C${x0 + h} ${y0 + h * tangente[i]} ${x - h} ${y - h * tangente[i + 1]} ${x} ${y}`;
-  }, `M${pontos[0][0]} ${pontos[0][1]}`);
-}
 
 /** O número grande e a curva são uma peça só: passar o dedo troca o número pelo daquele dia. */
 export function GraficoPrincipal({ pontos, total, respondidas, comparacao }: { pontos: PontoDoGrafico[]; total: number; respondidas: number; comparacao: ReactNode }) {
@@ -38,8 +17,7 @@ export function GraficoPrincipal({ pontos, total, respondidas, comparacao }: { p
   const recebidas = linha((p) => p.recebidas);
   const temRespondidas = pontos.some((p) => p.respondidas !== null);
   const preenchida = temRespondidas ? linha((p) => p.respondidas ?? 0) : recebidas;
-  const passo = Math.max(1, Math.ceil((pontos.length - 1) / 5));
-  const marcas = pontos.map((_, i) => i).filter((i) => i % passo === 0 && (i === 0 || pontos.length - 1 - i >= passo * 0.6)).concat(pontos.length > 1 ? [pontos.length - 1] : []);
+  const marcas = marcasDoEixo(pontos.length);
 
   function seguir(e: PointerEvent) {
     const r = area.current!.getBoundingClientRect();

@@ -1,5 +1,12 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  // O pdfkit (por baixo do @react-pdf) abre estas fontes por um caminho montado na hora, que o Next
+  // não enxerga. Sem isto o PDF funciona aqui e quebra só no servidor.
+  experimental: {
+    outputFileTracingIncludes: Object.fromEntries(
+      ["/api/contas/relatorio-pdf", "/api/franquia/pdf", "/api/contas/relatorio-enviar", "/api/cron/relatorio-semanal", "/api/mcp"].map((rota) => [rota, ["./node_modules/pdfkit/js/standard-fonts/**/*"]])
+    ),
+  },
   async headers() {
     return [
       {

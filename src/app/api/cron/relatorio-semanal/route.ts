@@ -1,10 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { criarClienteAdmin } from "@/lib/supabase/admin";
-import { montarRelatorio } from "@/lib/relatorioSemanal";
-import { enviarRelatorioSemanal } from "@/lib/email";
+import { enviarRelatorioPorEmail } from "@/lib/email";
+import { gerarPdfDaConta } from "@/lib/pdf/gerar";
 import { ultimosDiasTerminandoOntemEmSaoPauloISO } from "@/lib/datas";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 300;
 
 /**
  * Disparado pelo Cron da Vercel toda segunda-feira de manhã (ver vercel.json) — manda o relatório
@@ -41,8 +42,9 @@ export async function GET(request: NextRequest) {
       .filter(Boolean);
     if (emails.length === 0) continue;
     try {
-      const relatorio = await montarRelatorio(admin, config.account_id, periodo);
-      const resultado = await enviarRelatorioSemanal(emails, relatorio);
+      const pronto = await gerarPdfDaConta(admin, config.account_id, "7", periodo.fimISO);
+      if (!pronto) continue;
+      const resultado = await enviarRelatorioPorEmail(emails, pronto);
       resultados.push({ accountId: config.account_id, ...resultado });
 
       if (resultado.sucesso) {

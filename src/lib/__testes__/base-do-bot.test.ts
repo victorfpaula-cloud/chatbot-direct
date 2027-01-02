@@ -11,7 +11,7 @@ import {
 import { aplicarCadastro, cadastroDoLink } from "@/lib/cadastros";
 import { aprovarRespostas, conferirRevisao, encaixarNaFicha, prepararPerguntas, receberRespostas, semDadosPessoais } from "@/lib/duvidasDoDono";
 import { responderTeste } from "@/lib/respostaAutomatica";
-import { foraDoHorarioComercial, resumirResultado } from "@/lib/relatorioSemanal";
+import { foraDoHorarioComercial } from "@/lib/relatorioSemanal";
 import { validarCampos } from "@/lib/agente/ferramentas";
 import { enviarMensagemDirect } from "@/lib/metaMessaging";
 
@@ -156,11 +156,6 @@ describe("Relatório que mostra o resultado", () => {
     expect(foraDoHorarioComercial("2026-12-29T18:00:00-03:00")).toBe(true);
     expect(foraDoHorarioComercial("2026-12-29T00:30:00-03:00")).toBe(true);
     expect(foraDoHorarioComercial("2026-12-26T12:00:00-03:00")).toBe(true);
-  });
-  it("frase com singular, plural e sem reserva", () => {
-    const r: any = { totalDias: 7, totalAtendimentos: 1, totalRespondidas: 4, respondidasForaDoHorario: 1, reservaHabilitada: true, totalReservas: 1, totalPessoasReservas: 6 };
-    expect(resumirResultado(r)).toBe("Nos últimos 7 dias, o atendimento automático conversou com 1 pessoa e respondeu 4 mensagens. De cada 100 mensagens respondidas, 25 chegaram à noite, cedo ou no fim de semana. Entrou 1 reserva, para 6 pessoas.");
-    expect(resumirResultado({ ...r, reservaHabilitada: false, respondidasForaDoHorario: 0 })).not.toContain("reserva,");
   });
 });
 

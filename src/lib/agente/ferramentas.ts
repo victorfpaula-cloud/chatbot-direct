@@ -13,7 +13,8 @@ import {
 import { carregarCardapioDaConta } from "@/lib/cardapio";
 import { executarAcaoCardapio } from "@/lib/cardapioAcoes";
 import { montarRelatorio } from "@/lib/relatorioSemanal";
-import { enviarRelatorioSemanal } from "@/lib/email";
+import { enviarRelatorioPorEmail } from "@/lib/email";
+import { gerarPdfDaConta } from "@/lib/pdf/gerar";
 import { ultimosDiasEmSaoPauloISO } from "@/lib/datas";
 import { normalizarSlug } from "@/lib/slug";
 import { notificarNovaReserva } from "@/lib/notificacoesAdmin";
@@ -261,7 +262,7 @@ export const FERRAMENTAS: Ferramenta[] = [
       }));
       return { data, fechado, reservas_ligadas: Boolean(config.reserva_habilitada), reservas_em_pausa: Boolean(config.reserva_pausa_ativa), lotacao };
     } },
-  { name: "ver_relatorio", escrita: false, description: "Relatório da conta (o mesmo enviado por e-mail) dos últimos 7, 15 ou 30 dias.",
+  { name: "ver_relatorio", escrita: false, description: "Atendimentos da conta, um por pessoa e dia, com totais, dos últimos 7, 15 ou 30 dias.",
     inputSchema: obj({ account_id: uuid, dias: { type: "number", enum: [7, 15, 30] } }, ["account_id"]),
     executar: async (a, p) => montarRelatorio(a, p.account_id, ultimosDiasEmSaoPauloISO(periodoDoRelatorio(p.dias))) },
   { name: "ver_resumo_mensal", escrita: false, description: "Números de cada mês de uma conta, que ficam guardados mesmo depois que as conversas saem: pessoas diferentes, mensagens, erros, o que foi respondido por IA, reserva ou palavra-chave, e reservas confirmadas. Começa em 24/11/2026; o mês atual vai até ontem.",
@@ -558,13 +559,15 @@ export const FERRAMENTAS: Ferramenta[] = [
       if (!Object.keys(d).length) throw new Error("Nada para alterar.");
       return ok(await a.from("chatbot_accounts").update(d).eq("id", p.account_id).select("id, slug, cor_destaque_manual").single());
     } },
-  { name: "enviar_relatorio", escrita: true, description: "Envia agora o relatório (7, 15 ou 30 dias) para os e-mails já cadastrados na conta.",
-    inputSchema: obj({ account_id: uuid, dias: { type: "number", enum: [7, 15, 30] } }, ["account_id"]),
+  { name: "enviar_relatorio", escrita: true, description: "Envia agora, para os e-mails já cadastrados na conta, o relatório de 7 ou 30 dias: um PDF com o painel inteiro (resumo, análises, clientes, assuntos, respostas, mês a mês e quem chamou).",
+    inputSchema: obj({ account_id: uuid, dias: { type: "number", enum: [7, 30] } }, ["account_id"]),
     executar: async (a, p) => {
       const config = ok(await a.from("chatbot_account_settings").select("relatorio_email").eq("account_id", p.account_id).maybeSingle()) as Args | null;
       const emails = String(config?.relatorio_email ?? "").split(",").map((v) => v.trim()).filter(Boolean);
       if (!emails.length) throw new Error("Cadastre um e-mail (relatorio_email) antes de enviar.");
-      const r = await enviarRelatorioSemanal(emails, await montarRelatorio(a, p.account_id, ultimosDiasEmSaoPauloISO(periodoDoRelatorio(p.dias))));
+      const pronto = await gerarPdfDaConta(a, p.account_id, p.dias === 7 ? "7" : "30");
+      if (!pronto) throw new Error("Conta não encontrada.");
+      const r = await enviarRelatorioPorEmail(emails, pronto);
       if (!r.sucesso) throw new Error(r.erro ?? "Falha ao enviar o relatório.");
       await a.from("chatbot_account_settings").update({ relatorio_ultimo_envio_em: new Date().toISOString() }).eq("account_id", p.account_id);
       return { enviado_para: emails.length };

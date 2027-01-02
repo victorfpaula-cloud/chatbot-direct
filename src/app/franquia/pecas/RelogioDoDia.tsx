@@ -1,19 +1,7 @@
 "use client";
 
 import { useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
-
-const CENTRO = 130;
-const DENTRO = 62;
-const FORA = 106;
-const ponto = (raio: number, graus: number) => {
-  const r = ((graus - 90) * Math.PI) / 180;
-  return `${(CENTRO + raio * Math.cos(r)).toFixed(2)} ${(CENTRO + raio * Math.sin(r)).toFixed(2)}`;
-};
-const fatia = (raio: number, h: number) => {
-  const a = h * 15 + 1.1, b = h * 15 + 13.9;
-  return `M${ponto(DENTRO, a)}L${ponto(raio, a)}A${raio} ${raio} 0 0 1 ${ponto(raio, b)}L${ponto(DENTRO, b)}A${DENTRO} ${DENTRO} 0 0 0 ${ponto(DENTRO, a)}Z`;
-};
-const comercial = (h: number) => h >= 9 && h < 18;
+import { CENTRO, DENTRO, FORA, comercial, fatia, ponto } from "./desenho";
 
 /** As 24 horas em volta do relógio: claro é horário comercial, índigo é quando só o bot costuma estar. */
 export function RelogioDoDia({ horas, fora }: { horas: number[]; fora: number | null }) {

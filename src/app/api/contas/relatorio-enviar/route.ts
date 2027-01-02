@@ -1,21 +1,19 @@
 import { NextRequest, NextResponse } from "next/server";
 import { criarClienteAdmin } from "@/lib/supabase/admin";
-import { montarRelatorio } from "@/lib/relatorioSemanal";
-import { enviarRelatorioSemanal } from "@/lib/email";
-import { ultimosDiasEmSaoPauloISO } from "@/lib/datas";
+import { enviarRelatorioPorEmail } from "@/lib/email";
+import { gerarPdfDaConta } from "@/lib/pdf/gerar";
 
-const PERIODOS_VALIDOS = [7, 15, 30];
+export const maxDuration = 60;
 
 // Botão "Enviar agora" da tela de relatórios — manda pro e-mail JÁ cadastrado nessa conta, sobre o
-// período escolhido (7/15/30 dias, terminando hoje). Ao contrário do cron semanal (que já espera
+// período escolhido (7 ou 30 dias, terminando hoje). Ao contrário do cron semanal (que já espera
 // acontecer erro isolado numa conta sem travar as outras), aqui o resultado precisa aparecer na
 // tela pra quem clicou saber se funcionou de verdade — Resend aceita a chamada mesmo quando não
 // vai entregar (ver aviso em src/lib/email.ts sobre a restrição do remetente onboarding@resend.dev).
 export async function POST(request: NextRequest) {
   const formData = await request.formData();
   const accountId = formData.get("account_id")?.toString();
-  const diasBruto = parseInt(formData.get("dias")?.toString() ?? "30", 10);
-  const dias = PERIODOS_VALIDOS.includes(diasBruto) ? diasBruto : 30;
+  const periodo = formData.get("dias")?.toString() === "7" ? "7" : "30";
 
   if (!accountId) {
     return NextResponse.redirect(new URL("/contas", request.url));
@@ -42,8 +40,14 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const relatorio = await montarRelatorio(admin, accountId, ultimosDiasEmSaoPauloISO(dias));
-  const resultado = await enviarRelatorioSemanal(emails, relatorio);
+  let resultado: { sucesso: boolean; erro?: string };
+  try {
+    const pronto = await gerarPdfDaConta(admin, accountId, periodo);
+    resultado = pronto ? await enviarRelatorioPorEmail(emails, pronto) : { sucesso: false, erro: "Conta não encontrada." };
+  } catch (erro) {
+    console.error("Falha ao montar o relatório em PDF:", erro);
+    resultado = { sucesso: false, erro: "Não deu para montar o relatório. Tente de novo em um minuto." };
+  }
 
   if (!resultado.sucesso) {
     return NextResponse.redirect(
@@ -61,5 +65,5 @@ export async function POST(request: NextRequest) {
     .update({ relatorio_ultimo_envio_em: new Date().toISOString() })
     .eq("account_id", accountId);
 
-  return NextResponse.redirect(new URL(`/contas/${accountId}/relatorios?enviado=1&periodo=${dias === 7 ? "7" : "30"}`, request.url));
+  return NextResponse.redirect(new URL(`/contas/${accountId}/relatorios?enviado=1&periodo=${periodo}`, request.url));
 }

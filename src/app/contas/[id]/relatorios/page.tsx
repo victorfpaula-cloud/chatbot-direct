@@ -115,14 +115,14 @@ export default async function RelatoriosPage({
       {searchParams.erro && <div className={CLASSE_AVISO_ERRO}>{searchParams.erro}</div>}
 
       {conta ? (
-        <PainelDaFranquia franquia={conta.franquia} painel={conta.painel} base={`/contas/${params.id}/relatorios`} admin cabecalho={false} />
+        <PainelDaFranquia franquia={conta.franquia} painel={conta.painel} base={`/contas/${params.id}/relatorios`} pdf={`/api/contas/relatorio-pdf?conta=${params.id}`} admin cabecalho={false} />
       ) : (
         <div className={CLASSE_AVISO_ERRO}>Não deu para carregar os números agora. Atualize a página em um minuto.</div>
       )}
 
       <div className="grid gap-4 lg:grid-cols-12 lg:gap-5">
       {resumo && (
-        <Bloco titulo="Resumo para mandar ao dono" className={meses?.length ? "lg:col-span-5" : "lg:col-span-12"}>
+        <Bloco titulo="Resumo" className={meses?.length ? "lg:col-span-5" : "lg:col-span-12"}>
           <p className="max-w-prose text-pretty text-[17px] leading-relaxed text-neutral-100">{resumo}</p>
           <div className="mt-5 self-start"><BotaoCopiar texto={resumo} rotulo="Copiar resumo" /></div>
         </Bloco>
@@ -227,7 +227,7 @@ export default async function RelatoriosPage({
         </Bloco>
       )}
 
-      <Bloco titulo="Relatório por e-mail" apoio="O mesmo resumo, com atendimentos, mensagens e reservas, direto na caixa de entrada.">
+      <Bloco titulo="Relatório por e-mail" apoio="Os números principais no e-mail e este painel inteiro em PDF, no anexo.">
         <form action="/api/contas/relatorio-config" method="POST" className="flex flex-col gap-4">
           <input type="hidden" name="account_id" value={params.id} />
 

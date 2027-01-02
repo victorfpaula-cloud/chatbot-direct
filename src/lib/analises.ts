@@ -32,6 +32,9 @@ const TEMAS: Record<string, string> = {
 };
 const DATAS = ["natal", "ano_novo", "pascoa", "maes", "pais", "namorados"];
 
+/** Quanto a equipe levaria para ler e responder cada mensagem. */
+export const MINUTOS_POR_ATENDIMENTO = 3;
+
 export const DIAS_DA_SEMANA = ["Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado", "Domingo"];
 
 export type Aba = "resumo" | "clientes" | "assuntos" | "respostas" | "unidades";
@@ -109,7 +112,8 @@ export function montarAnalise(d: DadosDeAnalise, p: Painel, assuntosAntes: Recor
     rapidez: [["ate10", "Até 10 segundos"], ["ate20", "De 11 a 20 segundos"], ["ate60", "De 21 segundos a 1 minuto"], ["mais", "Mais de 1 minuto"]].map(([k, rotulo]) => ({ rotulo, total: d.rapidez[k] ?? 0 })),
     origem: [{ rotulo: "Inteligência artificial", total: d.origem.ia }, { rotulo: "Passo a passo da reserva", total: d.origem.reserva }, { rotulo: "Palavra-chave", total: d.origem.palavra_chave }, { rotulo: "Foto, áudio ou Story", total: d.origem.midia }]
       .filter((o) => o.total > 0).sort((a, b) => b.total - a.total),
-    horasPoupadas: Math.round(p.total.respondidas / 60),
+    // Cada mensagem que o bot respondeu conta como um atendimento.
+    horasPoupadas: Math.round((p.total.respondidas * MINUTOS_POR_ATENDIMENTO) / 60),
     tendencia: assuntosAntes ? Object.fromEntries(p.assuntos.filter((a) => (assuntosAntes[a.chave] ?? 0) >= 5).map((a) => [a.chave, Math.round(((a.total - assuntosAntes[a.chave]) / assuntosAntes[a.chave]) * 100)])) : {},
     unidades: p.porUnidade.map((u) => {
       const dela = [...(porUnidade.get(u.id) ?? [])];
@@ -138,7 +142,7 @@ export function escreverLeituras(p: Painel, a: Analise): Leitura[] {
   }
 
   const reclamacoes = p.assuntos.find((x) => x.chave === "reclamacoes")?.total ?? 0;
-  if (reclamacoes >= 3) por({ chave: "reclamacoes", peso: 95, aba: "assuntos", visual: { tipo: "numero", valor: reclamacoes }, titulo: "Conversas com atraso ou reclamação", texto: "Vale ler essas conversas antes que virem avaliação ruim." });
+  if (reclamacoes >= 3) por({ chave: "reclamacoes", peso: 95, aba: "assuntos", visual: { tipo: "numero", valor: reclamacoes }, titulo: "Conversas com atraso ou reclamação", texto: "Clientes que falaram de demora, erro no pedido ou insatisfação no período." });
 
   if (a.mediaPorDiaDaSemana && t.mensagens >= 40) {
     const m = a.mediaPorDiaDaSemana, geral = soma(m) / 7;
@@ -149,7 +153,7 @@ export function escreverLeituras(p: Painel, a: Analise): Leitura[] {
 
   if (a.faixaDePico && t.mensagens >= 40 && a.faixaDePico.parte >= 20) {
     const { de, ate, parte } = a.faixaDePico;
-    por({ chave: "pico", peso: 62, aba: "clientes", visual: { tipo: "colunas", valores: p.horas, destaque: [de, de + 1, de + 2] }, titulo: `${parte}% das mensagens chegam das ${de}h às ${ate % 24}h`, texto: "É quando o público está com o celular na mão: bom horário para publicar novidade." });
+    por({ chave: "pico", peso: 62, aba: "clientes", visual: { tipo: "colunas", valores: p.horas, destaque: [de, de + 1, de + 2] }, titulo: `${parte}% das mensagens chegam das ${de}h às ${ate % 24}h`, texto: `Foram ${n(soma(p.horas.slice(de, ate)))} mensagens nessas três horas, somando os dias do período.` });
   }
 
   const fora = foraDoHorario(t);
@@ -169,7 +173,7 @@ export function escreverLeituras(p: Painel, a: Analise): Leitura[] {
     const desvio = a.unidades.filter((u) => comVolume.has(u.id)).flatMap((u) => u.assuntos.map((x) => ({ ...x, unidade: u.nome }))).filter((x) => x.diferenca >= 7 && x.parte >= 15).sort((x, y) => y.diferenca - x.diferenca)[0];
     if (desvio) {
       const rede = desvio.parte - desvio.diferenca;
-      por({ chave: "desvio", peso: 86, aba: "unidades", visual: { tipo: "barras", itens: [{ nome: desvio.unidade, valor: desvio.parte, texto: `${desvio.parte}%` }, { nome: "Rede", valor: rede, texto: `${rede}%` }] }, titulo: `${desvio.unidade} pergunta mais sobre ${minusculo(ASSUNTO_DE[desvio.chave])}`, texto: `É ${desvio.parte}% dos assuntos de lá, contra ${rede}% na rede. Pode faltar essa informação no perfil da unidade.` });
+      por({ chave: "desvio", peso: 86, aba: "unidades", visual: { tipo: "barras", itens: [{ nome: desvio.unidade, valor: desvio.parte, texto: `${desvio.parte}%` }, { nome: "Rede", valor: rede, texto: `${rede}%` }] }, titulo: `${desvio.unidade} pergunta mais sobre ${minusculo(ASSUNTO_DE[desvio.chave])}`, texto: `É ${desvio.parte}% dos assuntos de lá, contra ${rede}% na rede.` });
     }
     const tempos = p.porUnidade.filter((u) => u.numeros.tempo_qtd >= 20).map((u) => ({ nome: u.nome, valor: tempoMedio(u.numeros)! })).sort((x, y) => x.valor - y.valor);
     const rapida = tempos[0], lenta = tempos[tempos.length - 1];
@@ -181,20 +185,21 @@ export function escreverLeituras(p: Painel, a: Analise): Leitura[] {
 
   const tema = (k: string) => a.temas.find((x) => x.chave === k)?.total ?? 0;
   const data = a.temas.find((x) => DATAS.includes(x.chave) && x.total >= 5);
-  if (data) por({ chave: "data", peso: 76, aba: "assuntos", visual: { tipo: "numero", valor: data.total }, titulo: `${data.rotulo} movimentou o Direct`, texto: "Conversas que falaram da data. No próximo ano, dá para divulgar cardápio e horário especial com antecedência." });
-  if (tema("franquia") >= 2) por({ chave: "franquia", peso: 92, aba: "assuntos", visual: { tipo: "numero", valor: tema("franquia") }, titulo: "Conversas sobre franquia", texto: "Pode ter gente interessada em abrir uma unidade." });
-  if (tema("parcerias") >= 5) por({ chave: "parcerias", peso: 72, aba: "assuntos", visual: { tipo: "numero", valor: tema("parcerias") }, titulo: "Contatos de parceria ou divulgação", texto: "Agências, criadores de conteúdo e fornecedores. Vale encaminhar para quem cuida do marketing." });
+  if (data) por({ chave: "data", peso: 76, aba: "assuntos", visual: { tipo: "numero", valor: data.total }, titulo: `${data.rotulo} movimentou o Direct`, texto: "Conversas em que os clientes falaram da data." });
+  if (tema("franquia") >= 2) por({ chave: "franquia", peso: 92, aba: "assuntos", visual: { tipo: "numero", valor: tema("franquia") }, titulo: "Conversas sobre franquia", texto: "Conversas em que a franquia foi assunto." });
+  if (tema("parcerias") >= 5) por({ chave: "parcerias", peso: 72, aba: "assuntos", visual: { tipo: "numero", valor: tema("parcerias") }, titulo: "Contatos de parceria ou divulgação", texto: "Conversas de quem chamou para propor parceria, divulgação ou serviço." });
 
   const c = a.clientes;
   if (c.pessoas >= 20) {
     if (p.temReserva && c.reservaram >= 5) por({ chave: "reservaram", peso: 88, aba: "clientes", visual: { tipo: "parte", valor: pct(c.reservaram, c.pessoas) }, titulo: `${pct(c.reservaram, c.pessoas)}% de quem chamou fez reserva`, texto: `${n(c.reservaram)} de ${n(c.pessoas)} pessoas saíram da conversa com a mesa marcada.` });
-    if (c.escreveram >= 20 && pct(c.atendidas, c.escreveram) >= 80) por({ chave: "atendidas", peso: 87, aba: "clientes", visual: { tipo: "parte", valor: pct(c.atendidas, c.escreveram) }, titulo: `${pct(c.atendidas, c.escreveram)}% de quem escreveu teve resposta na hora`, texto: `${n(c.atendidas)} de ${n(c.escreveram)} pessoas, sem ninguém da equipe parar o que estava fazendo.` });
-    if (c.voltaram >= 3) por({ chave: "voltaram", peso: 52, aba: "clientes", visual: { tipo: "parte", valor: pct(c.voltaram, c.pessoas) }, titulo: `${qtd(c.voltaram, "pessoa voltou", "pessoas voltaram")} a chamar em outro dia`, texto: `É ${pct(c.voltaram, c.pessoas)}% de quem conversou. É o público que já conhece a casa.` });
+    if (c.escreveram >= 20 && pct(c.atendidas, c.escreveram) >= 80) por({ chave: "atendidas", peso: 87, aba: "clientes", visual: { tipo: "parte", valor: pct(c.atendidas, c.escreveram) }, titulo: `${pct(c.atendidas, c.escreveram)}% de quem escreveu teve resposta do bot`, texto: `${n(c.atendidas)} de ${n(c.escreveram)} pessoas que mandaram uma mensagem escrita.` });
+    if (c.voltaram >= 3) por({ chave: "voltaram", peso: 52, aba: "clientes", visual: { tipo: "parte", valor: pct(c.voltaram, c.pessoas) }, titulo: `${qtd(c.voltaram, "pessoa voltou", "pessoas voltaram")} a chamar em outro dia`, texto: `É ${pct(c.voltaram, c.pessoas)}% de quem conversou.` });
   }
-  if (c.marcaram >= 3) por({ chave: "marcaram", peso: 82, aba: "clientes", visual: { tipo: "numero", valor: c.marcaram }, titulo: "Pessoas marcaram a casa nos Stories", texto: "É divulgação de graça, feita por quem já é cliente. Dá para repostar." });
+  if (a.horasPoupadas >= 3) por({ chave: "horas", peso: 99, aba: "respostas", visual: { tipo: "numero", valor: a.horasPoupadas }, titulo: "Horas economizadas da equipe", texto: `São ${MINUTOS_POR_ATENDIMENTO} minutos por atendimento. Cada mensagem respondida pelo bot conta como um.` });
+  if (c.marcaram >= 3) por({ chave: "marcaram", peso: 82, aba: "clientes", visual: { tipo: "numero", valor: c.marcaram }, titulo: "Pessoas marcaram a casa nos Stories", texto: "Cada marcação chegou no Direct como mensagem." });
   const ate20 = a.rapidez[0].total + a.rapidez[1].total, medidas = soma(a.rapidez.map((x) => x.total));
-  if (medidas >= 20 && pct(ate20, medidas) >= 60) por({ chave: "rapidez", peso: 58, aba: "respostas", visual: { tipo: "parte", valor: pct(ate20, medidas) }, titulo: `${pct(ate20, medidas)}% das respostas saem em até 20 segundos`, texto: "De dia, de noite ou no fim de semana, o tempo é o mesmo." });
-  if (t.nao_soube >= 3) por({ chave: "nao_soube", peso: 84, aba: "respostas", visual: { tipo: "numero", valor: t.nao_soube }, titulo: "Perguntas sem resposta pronta", texto: `O bot respondeu ${taxaDeResposta(t) ?? 0}% do que pedia resposta. Ensinar o que faltou melhora esse número.` });
+  if (medidas >= 20 && pct(ate20, medidas) >= 60) por({ chave: "rapidez", peso: 58, aba: "respostas", visual: { tipo: "parte", valor: pct(ate20, medidas) }, titulo: `${pct(ate20, medidas)}% das respostas saem em até 20 segundos`, texto: `Em média, o cliente esperou ${tempoMedio(t) ?? 0} segundos.` });
+  if (t.nao_soube >= 3) por({ chave: "nao_soube", peso: 84, aba: "respostas", visual: { tipo: "numero", valor: t.nao_soube }, titulo: "Perguntas sem resposta pronta", texto: `O bot respondeu ${taxaDeResposta(t) ?? 0}% do que pedia resposta.` });
 
   return l.sort((x, y) => y.peso - x.peso);
 }

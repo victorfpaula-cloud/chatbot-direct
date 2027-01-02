@@ -158,6 +158,10 @@ describe("análises prontas", () => {
     expect(analise.temas.map((x) => x.rotulo)).toEqual(["Natal", "Parceria e divulgação"]);
     expect(analise.faixaDePico).toEqual({ de: 17, ate: 20, parte: 87 });
   });
+  it("tempo economizado: 3 minutos por mensagem respondida", () => {
+    expect(analise.horasPoupadas).toBe(Math.round((painel.total.respondidas * 3) / 60));
+    expect(titulos()[0]).toBe("Horas economizadas da equipe");
+  });
   it("só compara com o período anterior quando havia o que comparar", () => {
     expect(analise.tendencia).toEqual({ precos: 100 });
     expect(montarAnalise(dados, painel, null).tendencia).toEqual({});
@@ -174,7 +178,7 @@ describe("análises prontas", () => {
     expect(t).toContain("Centro responde mais rápido");
     expect(t).toContain("Bolo é o produto mais citado");
     expect(t).toContain("20% de quem chamou fez reserva");
-    expect(t).toContain("96% de quem escreveu teve resposta na hora");
+    expect(t).toContain("96% de quem escreveu teve resposta do bot");
     expect(t.some((x) => x.includes("parceria"))).toBe(false); // só 2 contatos
   });
   it("com pouco dado, fica quieto em vez de inventar", () => {

@@ -1,32 +1,18 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { DIAS_DA_SEMANA, type Aba } from "@/lib/analises";
-import { ASSUNTO_DE, foraDoHorario, semResposta, taxaDeResposta, tempoMedio, type Franquia, type Numeros, type Painel } from "@/lib/franquia";
+import { DIAS_DA_SEMANA, MINUTOS_POR_ATENDIMENTO, type Aba } from "@/lib/analises";
+import { ASSUNTO_DE, foraDoHorario, semResposta, taxaDeResposta, tempoMedio, type Franquia, type Painel } from "@/lib/franquia";
 import { Bolhas } from "./Bolhas";
+import { conta, dataCurta, diaMaisCheio, duracao, montarMedidas, n, pontosDoGrafico, porcento, soma, TONS } from "./desenho";
 import { Foto } from "./Foto";
-import { GraficoPrincipal, type PontoDoGrafico } from "./GraficoPrincipal";
+import { GraficoPrincipal } from "./GraficoPrincipal";
 import { Leituras } from "./Leituras";
 import { MapaDaSemana } from "./MapaDaSemana";
 import { MolduraDoPainel } from "./MolduraDoPainel";
-import { Ranking, type Medida } from "./Ranking";
+import { Ranking } from "./Ranking";
 import { RelogioDoDia } from "./RelogioDoDia";
 
-const n = (v: number) => v.toLocaleString("pt-BR");
-const dataCurta = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(2, 4)}`;
-const conta = (v: number, um: string, varios: string) => `${n(v)} ${v === 1 ? um : varios}`;
-const duracao = (s: number | null) => (s === null ? "–" : s < 60 ? `${s} s` : `${Math.floor(s / 60)} min`);
-const porcento = (v: number | null) => (v === null ? "–" : `${v}%`);
-const diaPorExtenso = (iso: string) => {
-  const t = new Date(`${iso}T12:00:00Z`).toLocaleDateString("pt-BR", { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" });
-  return t.charAt(0).toUpperCase() + t.slice(1);
-};
-
 const VIDRO = "relative overflow-hidden border border-white/10 [backdrop-filter:blur(20px)_url(#vidro-cartao-contas)] [-webkit-backdrop-filter:blur(20px)_url(#vidro-cartao-contas)]";
-
-// Do claro ao escuro: serve para faixas que têm ordem.
-const TONS = ["#c7d2fe", "#818cf8", "#5b5ce0", "#3f3a9e"];
-const soma = (l: number[]) => l.reduce((x, y) => x + y, 0);
-const diaMaisCheio = (semana: number[][]) => semana.map(soma).reduce((m, v, i, l) => (v > l[m] ? i : m), 0);
 
 /** O movimento da unidade em miniatura, na mesma escala das outras. */
 function Serie({ valores, maior }: { valores: number[]; maior: number }) {
@@ -72,8 +58,8 @@ function Anel({ valor }: { valor: number | null }) {
   );
 }
 
-/** A tela inteira. `acao` é o botão do canto; `admin` liga os atalhos que só o dono do sistema tem; `cabecalho={false}` quando a página já mostra o nome (dentro da conta). */
-export function PainelDaFranquia({ franquia, painel, unidadeId, base, acao, admin = false, cabecalho = true }: { franquia: Franquia; painel: Painel; unidadeId?: string; base: string; acao?: ReactNode; admin?: boolean; cabecalho?: boolean }) {
+/** A tela inteira. `pdf` é o endereço que gera o arquivo; `acao` é o botão do canto; `admin` liga os atalhos que só o dono do sistema tem; `cabecalho={false}` quando a página já mostra o nome (dentro da conta). */
+export function PainelDaFranquia({ franquia, painel, unidadeId, base, pdf, acao, admin = false, cabecalho = true }: { franquia: Franquia; painel: Painel; unidadeId?: string; base: string; pdf: string; acao?: ReactNode; admin?: boolean; cabecalho?: boolean }) {
   const { total, antes, porUnidade, colunas, assuntos, horas, temReserva, analise, leituras } = painel;
   const umaSo = unidadeId ?? (franquia.unidades.length === 1 ? franquia.unidades[0].id : undefined);
   const taxa = taxaDeResposta(total);
@@ -81,15 +67,7 @@ export function PainelDaFranquia({ franquia, painel, unidadeId, base, acao, admi
   const maiorAssunto = Math.max(1, ...assuntos.map((a) => a.total));
   const maiorReserva = Math.max(1, ...colunas.map((c) => c.reservas));
   const faltamDias = painel.primeiroDetalhe !== null && painel.primeiroDetalhe > painel.de;
-  const emHoras = painel.periodo === "hoje";
-  const ultimaHora = horas.reduce((u, v, h) => (v > 0 ? h : u), 0);
-  const pontos: PontoDoGrafico[] = emHoras
-    ? horas.slice(0, Math.max(2, ultimaHora + 1)).map((v, h) => ({ curto: `${h}h`, titulo: `Das ${h}h às ${h + 1}h`, recebidas: v, respondidas: null, reservas: null }))
-    : colunas.map((c) => ({
-        curto: c.curto,
-        titulo: c.chave.length === 10 ? diaPorExtenso(c.chave) : painel.periodo === "3m" ? `Semana de ${c.rotulo}` : c.rotulo,
-        recebidas: c.mensagens, respondidas: c.respondidas, reservas: temReserva ? c.reservas : null,
-      }));
+  const pontos = pontosDoGrafico(painel);
   const resumo = [
     { rotulo: "pessoas chamaram", valor: n(total.pessoas) },
     { rotulo: "para responder, em média", valor: duracao(tempoMedio(total)) },
@@ -284,9 +262,15 @@ export function PainelDaFranquia({ franquia, painel, unidadeId, base, acao, admi
         )}
       </div>
 
-      <section className={`${VIDRO} grid divide-y divide-white/10 rounded-3xl bg-gradient-to-br from-indigo-500/[0.16] to-white/[0.03] sm:grid-cols-3 sm:divide-x sm:divide-y-0`}>
+      <section className={`${VIDRO} grid divide-y divide-white/10 rounded-3xl bg-gradient-to-br from-indigo-500/[0.16] to-white/[0.03] sm:grid-cols-2 sm:divide-x sm:divide-y-0`}>
+        {a && a.horasPoupadas > 0 && (
+          <div className="p-5 sm:col-span-2 sm:border-b sm:border-white/10 sm:p-7">
+            <p className="text-7xl font-semibold leading-none tracking-tight text-white sm:text-8xl">{n(a.horasPoupadas)}<span className="ml-2 text-3xl sm:text-4xl">{a.horasPoupadas === 1 ? "hora" : "horas"}</span></p>
+            <p className="mt-3 text-lg text-white">economizadas da equipe</p>
+            <p className="mt-1 text-sm text-neutral-300">Contando {MINUTOS_POR_ATENDIMENTO} minutos por atendimento. Cada mensagem respondida pelo bot conta como um.</p>
+          </div>
+        )}
         {[
-          ...(a && a.horasPoupadas > 0 ? [{ valor: `${n(a.horasPoupadas)} h`, rotulo: "de digitação poupadas da equipe, contando 1 minuto por resposta" }] : []),
           { valor: porcento(foraDoHorario(total)), rotulo: "das respostas saíram à noite, cedo ou no fim de semana" },
           { valor: n(total.nao_soube), rotulo: total.nao_soube === 1 ? "pergunta ficou sem resposta pronta" : "perguntas ficaram sem resposta pronta" },
         ].map((x) => (
@@ -311,18 +295,7 @@ export function PainelDaFranquia({ franquia, painel, unidadeId, base, acao, admi
     </div>
   );
 
-  const pessoasDaRede = Math.round(total.pessoas / porUnidade.length);
-  const medir = (chave: string, rotulo: string, explica: string, media: Medida["media"], de: (x: Numeros) => number | null, texto: (v: number | null) => string, menorMelhor?: boolean): Medida =>
-    ({ chave, rotulo, explica, media, menorMelhor, itens: porUnidade.map((u) => { const valor = de(u.numeros); return { id: u.id, nome: u.nome, valor, texto: texto(valor) }; }) });
-  const contagem = (v: number | null) => n(v ?? 0);
-  const medidasDoRanking: Medida[] = [
-    medir("pessoas", "Pessoas", "Quantas pessoas chamaram em cada unidade.", { valor: pessoasDaRede, texto: `Média da rede: ${n(pessoasDaRede)}` }, (x) => x.pessoas, contagem),
-    medir("mensagens", "Mensagens", "Quantas mensagens cada unidade recebeu.", { valor: Math.round(total.mensagens / porUnidade.length), texto: `Média da rede: ${n(Math.round(total.mensagens / porUnidade.length))}` }, (x) => x.mensagens, contagem),
-    medir("respondidas", "Respondidas", "Do que pedia resposta, quanto o bot resolveu sozinho.", taxa === null ? null : { valor: taxa, texto: `Rede: ${taxa}%` }, taxaDeResposta, porcento),
-    medir("tempo", "Tempo", "Espera média do cliente. Quem responde mais rápido vem primeiro.", tempoMedio(total) === null ? null : { valor: tempoMedio(total)!, texto: `Rede: ${duracao(tempoMedio(total))}` }, tempoMedio, duracao, true),
-    medir("fora", "Fora do horário", "Das respostas, quantas saíram à noite, cedo ou no fim de semana.", foraDoHorario(total) === null ? null : { valor: foraDoHorario(total)!, texto: `Rede: ${foraDoHorario(total)}%` }, foraDoHorario, porcento),
-    ...(temReserva ? [medir("reservas", "Reservas", "Reservas feitas em cada unidade.", null, (x) => x.reservas, contagem)] : []),
-  ];
+  const medidasDoRanking = montarMedidas(painel);
   const unidadesDaTela = (
     <div className="flex flex-col gap-4 lg:gap-5">
       <div className="grid gap-4 lg:grid-cols-12 lg:gap-5">
@@ -402,7 +375,8 @@ export function PainelDaFranquia({ franquia, painel, unidadeId, base, acao, admi
       )}
 
       <MolduraDoPainel unidades={franquia.unidades.map(({ id, nome, foto }) => ({ id, nome, foto }))} base={base} periodo={painel.periodo} unidadeId={unidadeId ?? ""} abas={abas} />
-      <div className="mt-5">
+      <div className="mt-6 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+        <a href={`${pdf}${pdf.includes("?") ? "&" : "?"}periodo=${painel.periodo}${unidadeId ? `&unidade=${unidadeId}` : ""}`} download className="inline-flex h-12 shrink-0 items-center justify-center rounded-full bg-white px-6 text-[15px] font-semibold text-neutral-950 transition-colors hover:bg-indigo-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-300 sm:order-2">Baixar em PDF</a>
         <p className="text-[13px] leading-relaxed text-neutral-400">
             {painel.de === painel.ate ? `Números de ${dataCurta(painel.de)}, até agora.` : `Números de ${dataCurta(painel.de)} a ${dataCurta(painel.ate)}, contando hoje até agora.`}
             {(painel.periodo === "3m" || painel.periodo === "12m") && " Cada pessoa conta uma vez por mês."}

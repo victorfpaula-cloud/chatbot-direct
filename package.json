@@ -10,6 +10,7 @@
     "test": "npx --yes vitest@2.1.8 run"
   },
   "dependencies": {
+    "@react-pdf/renderer": "4.9.2",
     "@supabase/ssr": "^0.12.5",
     "@supabase/supabase-js": "^2.45.4",
     "gsap": "^3.12.5",

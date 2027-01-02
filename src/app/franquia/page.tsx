@@ -38,7 +38,7 @@ export default async function AreaDaFranquiaPage({ searchParams }: { searchParam
 
   return (
     <main className="mx-auto max-w-6xl px-4 py-6 sm:px-8 sm:py-10">
-      {painel ? <PainelDaFranquia franquia={franquia} painel={painel} unidadeId={unidadeId} base="/franquia" acao={acao} /> : <><h1 className="mb-3 text-2xl font-semibold text-neutral-50">{franquia.nome}</h1><p className="text-neutral-400">As unidades ainda não foram ligadas. Assim que estiverem, os números aparecem aqui.</p></>}
+      {painel ? <PainelDaFranquia franquia={franquia} painel={painel} unidadeId={unidadeId} base="/franquia" pdf="/api/franquia/pdf" acao={acao} /> : <><h1 className="mb-3 text-2xl font-semibold text-neutral-50">{franquia.nome}</h1><p className="text-neutral-400">As unidades ainda não foram ligadas. Assim que estiverem, os números aparecem aqui.</p></>}
     </main>
   );
 }
