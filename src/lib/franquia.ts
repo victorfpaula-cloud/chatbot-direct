@@ -1,4 +1,5 @@
 import type { criarClienteAdmin } from "@/lib/supabase/admin";
+import { PERIODOS, lerPeriodo, type Periodo } from "@/lib/periodosDaFranquia";
 import { hojeEmSaoPauloISO, somarDiasISO } from "@/lib/datas";
 
 type Admin = ReturnType<typeof criarClienteAdmin>;
@@ -31,15 +32,8 @@ export async function buscarFranquias(admin: Admin, id?: string): Promise<Franqu
 
 // ---------- período ----------
 
-export const PERIODOS = [
-  { chave: "hoje", rotulo: "Hoje", frase: "Hoje" },
-  { chave: "7", rotulo: "7 dias", frase: "Nos últimos 7 dias" },
-  { chave: "30", rotulo: "30 dias", frase: "Nos últimos 30 dias" },
-  { chave: "3m", rotulo: "3 meses", frase: "Neste mês e nos 2 anteriores" },
-  { chave: "12m", rotulo: "12 meses", frase: "Neste mês e nos 11 anteriores" },
-] as const;
-export type Periodo = (typeof PERIODOS)[number]["chave"];
-export const lerPeriodo = (v: string | undefined): Periodo => PERIODOS.find((p) => p.chave === v)?.chave ?? "30";
+export { PERIODOS, lerPeriodo };
+export type { Periodo };
 
 function primeiroDiaDoMes(hoje: string, mesesAtras: number): string {
   const [ano, mes] = hoje.split("-").map(Number);
@@ -100,6 +94,12 @@ export const ASSUNTOS: Record<string, string> = {
   contato: "Falar com a equipe",
   emprego: "Vagas de emprego",
   reclamacoes: "Reclamações e atrasos",
+};
+
+/** No singular, para caber em "X é o que mais perguntam". */
+export const ASSUNTO_DE: Record<string, string> = {
+  reservas: "Reserva", precos: "Preço", cardapio: "Cardápio", horario: "Horário", endereco: "Endereço", pedidos: "Encomenda e entrega",
+  eventos: "Aniversário e evento", pagamento: "Forma de pagamento", contato: "Falar com a equipe", emprego: "Vaga de emprego", reclamacoes: "Reclamação",
 };
 
 export type Coluna = { chave: string; curto: string; rotulo: string; mensagens: number; respondidas: number; reservas: number };

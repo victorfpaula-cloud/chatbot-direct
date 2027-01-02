@@ -30,18 +30,15 @@ export default async function AreaDaFranquiaPage({ searchParams }: { searchParam
   const unidadeId = franquia.unidades.find((u) => u.id === searchParams.unidade)?.id;
   const painel = franquia.unidades.length > 0 ? await montarPainel(admin, franquia, lerPeriodo(searchParams.periodo), unidadeId) : null;
 
+  const acao = (
+    <form action="/api/franquia/sair" method="POST" className="shrink-0">
+      <button type="submit" className="shrink-0 rounded-full border border-white/20 px-5 py-2.5 text-sm font-medium text-neutral-200 transition-colors hover:border-white/50 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-300">Sair</button>
+    </form>
+  );
+
   return (
-    <main className="mx-auto max-w-5xl px-4 py-6 sm:px-8 sm:py-10">
-      <header className="mb-5 flex items-start justify-between gap-4">
-        <div className="min-w-0">
-          <h1 className="break-words text-2xl font-semibold text-neutral-50">{franquia.nome}</h1>
-          <p className="mt-0.5 text-sm text-neutral-400">{franquia.unidades.length === 1 ? "1 unidade" : `${franquia.unidades.length} unidades`}</p>
-        </div>
-        <form action="/api/franquia/sair" method="POST">
-          <button type="submit" className="rounded-xl border border-white/10 bg-white/[0.04] px-4 py-2 text-sm text-neutral-300 transition hover:bg-white/10">Sair</button>
-        </form>
-      </header>
-      {painel ? <PainelDaFranquia franquia={franquia} painel={painel} unidadeId={unidadeId} base="/franquia" /> : <p className="text-neutral-400">As unidades ainda não foram ligadas. Assim que estiverem, os números aparecem aqui.</p>}
+    <main className="mx-auto max-w-6xl px-4 py-6 sm:px-8 sm:py-10">
+      {painel ? <PainelDaFranquia franquia={franquia} painel={painel} unidadeId={unidadeId} base="/franquia" acao={acao} /> : <><h1 className="mb-3 text-2xl font-semibold text-neutral-50">{franquia.nome}</h1><p className="text-neutral-400">As unidades ainda não foram ligadas. Assim que estiverem, os números aparecem aqui.</p></>}
     </main>
   );
 }

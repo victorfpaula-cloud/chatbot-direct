@@ -19,3 +19,11 @@ html.cd-aguardando-splash-reservas .animate-entrada {
    entre documentos, especialmente no Safari/WebKit. Não valia a instabilidade pra um efeito
    cosmético; se quiser retomar essa ideia depois, precisa de mais teste num aparelho de verdade
    antes de ir pra produção de novo. */
+
+/* Painel da franquia: a curva se desenha uma vez, da esquerda para a direita, quando os números chegam. */
+@keyframes franquia-revela {
+  from { clip-path: inset(-10% 100% -10% 0); }
+  to { clip-path: inset(-10% -2% -10% 0); }
+}
+.franquia-revela { animation: franquia-revela 0.8s cubic-bezier(0.22, 1, 0.36, 1) both; }
+@media (prefers-reduced-motion: reduce) { .franquia-revela { animation: none; } }
