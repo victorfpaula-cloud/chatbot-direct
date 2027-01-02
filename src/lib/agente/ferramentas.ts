@@ -1,3 +1,5 @@
+import { buscarFranquias, foraDoHorario, lerPeriodo, montarPainel, resumirPainel, taxaDeResposta, tempoMedio } from "@/lib/franquia";
+import { salvarUnidades } from "@/lib/franquiaEdicao";
 import { CAMPOS_DA_BASE, limparFicha } from "@/lib/baseDoBot";
 import { COLUNAS_DO_CADASTRO, criarCadastro, linkDoCadastro, type Cadastro } from "@/lib/cadastros";
 import { aprovarRespostas, linkDasDuvidas, prepararPerguntas, situacaoDasDuvidas } from "@/lib/duvidasDoDono";
@@ -338,6 +340,19 @@ export const FERRAMENTAS: Ferramenta[] = [
       const s = await situacaoDasDuvidas(a, String(p.account_id));
       return { esperando: s.esperando, para_aprovar: s.paraAprovar, link: s.token ? linkDasDuvidas(s.token) : null, ainda_nao_enviadas: s.abertas.length };
     } },
+  { name: "listar_franquias", escrita: false, description: "Franquias (marcas com várias unidades) e as contas de cada uma.",
+    inputSchema: obj({}),
+    executar: async (a) => buscarFranquias(a) },
+  { name: "ver_painel_franquia", escrita: false, description: "Números da franquia ou de uma unidade: mensagens, pessoas, respondidas, tempo de resposta, assuntos mais perguntados, horários, reservas e comparação entre unidades. periodo: hoje, 7, 30, 3m ou 12m.",
+    inputSchema: obj({ franquia_id: { type: "string", description: "ID da franquia (use listar_franquias)." }, unidade_id: uuid, periodo: { type: "string", enum: ["hoje", "7", "30", "3m", "12m"] } }, ["franquia_id"]),
+    executar: async (a, p) => {
+      const [f] = await buscarFranquias(a, String(p.franquia_id));
+      if (!f) throw new Error("franquia não encontrada.");
+      if (f.unidades.length === 0) throw new Error("essa franquia ainda não tem unidades.");
+      if (p.unidade_id && !f.unidades.some((u) => u.id === p.unidade_id)) throw new Error("essa unidade não é desta franquia.");
+      const painel = await montarPainel(a, f, lerPeriodo(p.periodo ? String(p.periodo) : undefined), p.unidade_id ? String(p.unidade_id) : undefined);
+      return { resumo: resumirPainel(painel), taxa_de_resposta_pct: taxaDeResposta(painel.total), fora_do_horario_pct: foraDoHorario(painel.total), tempo_medio_segundos: tempoMedio(painel.total), ...painel };
+    } },
   { name: "listar_cadastros", escrita: false, description: "Clientes novos: link que o dono preenche, situação e o que ele já respondeu.",
     inputSchema: obj({}),
     executar: async (a) => ((ok(await a.from("chatbot_cadastros").select(COLUNAS_DO_CADASTRO).order("criado_em", { ascending: false }).limit(50)) ?? []) as Cadastro[])
@@ -364,6 +379,18 @@ export const FERRAMENTAS: Ferramenta[] = [
       const { paraAprovar } = await situacaoDasDuvidas(a, String(p.account_id));
       const ids = (Array.isArray(p.ids) ? p.ids : []).map(String);
       return { aprovadas: await aprovarRespostas(a, String(p.account_id), paraAprovar.flatMap((q) => ids.includes(q.id) && q.revisao ? [{ id: q.id, campo: q.revisao.campo, texto: q.revisao.texto, tirar: true }] : [])) };
+    } },
+  { name: "salvar_franquia", escrita: true, description: "Cria (sem franquia_id) ou atualiza uma franquia. unidades é a lista COMPLETA de contas do grupo: conta que ficar de fora sai do grupo (a conta em si não muda). Não cria login do franqueador: isso é só no painel.",
+    inputSchema: obj({ franquia_id: { type: "string" }, nome: { type: "string" }, unidades: { type: "array", items: obj({ account_id: uuid, apelido: { type: "string" } }, ["account_id"]) } }, ["nome", "unidades"]),
+    executar: async (a, p) => {
+      const nome = String(p.nome ?? "").trim().slice(0, 80);
+      if (!nome || !Array.isArray(p.unidades)) throw new Error("informe nome e unidades.");
+      const f = ok(p.franquia_id
+        ? await a.from("chatbot_franquias").update({ nome }).eq("id", p.franquia_id).select("id").maybeSingle()
+        : await a.from("chatbot_franquias").insert({ nome }).select("id").single()) as { id: string } | null;
+      if (!f) throw new Error("franquia não encontrada.");
+      await salvarUnidades(a, f.id, (p.unidades as { account_id: string; apelido?: string }[]).map((u) => ({ conta: String(u.account_id), apelido: String(u.apelido ?? "").trim().slice(0, 40) })));
+      return (await buscarFranquias(a, f.id))[0];
     } },
   { name: "criar_link_cadastro", escrita: true, description: "Cria o link que o dono de um lugar preenche pelo celular (vale 30 dias). Com account_id, as respostas são para uma conta que já existe. Nada vai para o bot antes de o administrador conferir em Contas > Novo cliente.",
     inputSchema: obj({ nome: { type: "string" }, account_id: uuid }, ["nome"]),

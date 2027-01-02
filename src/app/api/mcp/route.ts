@@ -27,6 +27,7 @@ const INSTRUCOES =
   "O jeito de conversar já vem embutido em todas as contas: resposta curta, sem cumprimentar de novo no meio da conversa, sem negrito e com o jargão da casa no máximo uma vez por conversa (escreva no tom_de_voz como 'Nosso jargão é: ...'). Não precisa repetir isso nas regras da conta. Também já vem embutido o que fazer quando falta uma informação (diz que não sabe e passa o contato da casa): não escreva nas regras frases prontas como 'está fora do meu conhecimento'. " +
   "A base do bot fica em campos (base_ficha: contato, horario, pagamento, cardapio e outros), e base_conhecimento guarda só o que não couber neles: não repita nos dois. Campo vazio é o que mais faz o bot responder que não sabe. " +
   "Veja listar_duvidas e ensine com ensinar_resposta, ou mande para o dono com preparar_duvidas_para_o_dono: ele responde pelo link, o texto é revisado sozinho e só entra na base com aprovação (ver_duvidas_do_dono, aprovar_respostas_do_dono). Cliente novo: criar_link_cadastro gera o link que o dono preenche; o administrador confere, testa a conversa e passa para a conta no painel. " +
+  "Franquia é um grupo de contas da mesma marca (listar_franquias, salvar_franquia): cada unidade continua sendo uma conta inteira, com bot e reserva próprios. Os números da franquia e de cada unidade, com assuntos mais perguntados, estão em ver_painel_franquia. " +
   "Na reserva pelo Direct o bot entende dia, período ou horário, pessoas e WhatsApp escritos de uma vez, em qualquer ordem, repete o que anotou e confere data a mais de 30 dias. " +
   "Dia que deixa dúvida ('sábado' escrito num sábado, 'sexta que vem') vira uma pergunta com as duas datas em botão. " +
   "Pergunta no meio da reserva é respondida pelo Gemini com a base de conhecimento, e o bot segue de onde parou: preço, regra de pagamento e lugar de mesa precisam estar lá. " +
@@ -53,7 +54,7 @@ async function tratar(msg: any, chave: Chave) {
       return { jsonrpc: "2.0", id, result: {
         protocolVersion: VERSOES.includes(pedida) ? pedida : VERSOES[0],
         capabilities: { tools: { listChanged: false } },
-        serverInfo: { name: "chatbot-direct", version: "1.8.0" },
+        serverInfo: { name: "chatbot-direct", version: "1.9.0" },
         instructions: INSTRUCOES,
       } };
     }

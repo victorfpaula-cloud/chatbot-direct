@@ -8,6 +8,7 @@ import Link from "next/link";
 import { ChavesDeServico } from "./ChavesDeServico";
 import { AnelDeProgresso } from "./AnelDeProgresso";
 import { MenuDeAcoesDaConta } from "./MenuDeAcoesDaConta";
+import { buscarFranquias, type Franquia } from "@/lib/franquia";
 
 export const dynamic = "force-dynamic";
 
@@ -272,7 +273,7 @@ async function buscarResumoDeAutoStoryHoje(
 export default async function ContasPage({
   searchParams,
 }: {
-  searchParams: { erro?: string; conectada?: string; aviso?: string; detalhe?: string; excluida?: string };
+  searchParams: { erro?: string; conectada?: string; aviso?: string; detalhe?: string; excluida?: string; franquia?: string };
 }) {
   const admin = criarClienteAdmin();
   const { data: contas } = await admin
@@ -288,7 +289,7 @@ export default async function ContasPage({
   // cada uma só precisa da lista de contas, nenhuma depende do resultado da outra. Antes
   // rodavam uma atrás da outra (cada uma esperando a anterior terminar); agora rodam ao mesmo
   // tempo, então o tempo total de espera vira "a mais lenta delas", não "a soma de todas".
-  const [{ count: cadastrosParaConferir }, { data: respostasDeDonos }, { data: atendimentosDeHoje }, fotosAtualizadas, { data: configsDeServico }] = await Promise.all([
+  const [{ count: cadastrosParaConferir }, { data: respostasDeDonos }, { data: atendimentosDeHoje }, fotosAtualizadas, { data: configsDeServico }, franquias] = await Promise.all([
     admin.from("chatbot_cadastros").select("id", { count: "exact", head: true }).not("enviado_em", "is", null).is("aplicado_em", null),
     admin.from("chatbot_duvidas_dono").select("account_id").not("respondida_em", "is", null).is("encerrada_em", null),
     idsDasContas.length > 0
@@ -316,7 +317,19 @@ export default async function ContasPage({
             leads_habilitado: boolean;
           }[],
         }),
+    // Se falhar, as contas aparecem soltas, como antes de existir franquia.
+    buscarFranquias(admin).catch((erro): Franquia[] => {
+      console.error("Falha ao buscar franquias:", erro);
+      return [];
+    }),
   ]);
+
+  // Unidade de franquia fica dentro do cartão da franquia; aberta a franquia, só as contas dela aparecem.
+  const franquiaAberta = franquias.find((f) => f.id === searchParams.franquia);
+  const idsEmFranquia = new Set(franquias.flatMap((f) => f.unidades.map((u) => u.id)));
+  const contasVisiveis = (contas ?? []).filter((c) =>
+    franquiaAberta ? franquiaAberta.unidades.some((u) => u.id === c.id) : !idsEmFranquia.has(c.id)
+  );
 
   const servicosPorConta = new Map(
     (configsDeServico ?? []).map((c) => [
@@ -420,17 +433,24 @@ export default async function ContasPage({
       {/* No celular os botões ficam embaixo do título: na mesma linha não cabiam e a tela arrastava de lado. */}
       <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
         <div>
-          <h1 className="text-2xl font-semibold">Contas conectadas</h1>
+          {franquiaAberta && <Link href="/contas" className="mb-3 block text-sm text-neutral-400 hover:text-neutral-300">&larr; Todas as contas</Link>}
+          <h1 className="text-2xl font-semibold">{franquiaAberta ? franquiaAberta.nome : "Contas conectadas"}</h1>
           <p className="mt-1 text-sm text-neutral-400">
-            Atendimento automático de Instagram Direct — suas contas conectadas.
+            {franquiaAberta ? "As unidades desta franquia." : "Atendimento automático de Instagram Direct — suas contas conectadas."}
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 lg:shrink-0 lg:flex-nowrap">
           <Link
             href="/contas/reservas"
             className="rounded-xl border border-white/10 bg-white/[0.04] px-4 py-2 text-sm text-neutral-300 transition hover:bg-white/[0.08]"
           >
             Ver reservas
+          </Link>
+          <Link
+            href={franquiaAberta ? `/contas/franquias/${franquiaAberta.id}` : "/contas/franquias"}
+            className="rounded-xl border border-white/10 bg-white/[0.04] px-4 py-2 text-sm text-neutral-300 transition hover:bg-white/[0.08]"
+          >
+            {franquiaAberta ? "Painel da franquia" : "Área da franquia"}
           </Link>
           <Link
             href="/contas/novos"
@@ -499,7 +519,49 @@ export default async function ContasPage({
       )}
 
       <div className="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-        {(contas ?? []).map((conta) => {
+        {!franquiaAberta && franquias.filter((f) => f.unidades.length > 0).map((f) => {
+          const hoje = f.unidades.reduce((t, u) => t + (estatisticasPorConta.get(u.id)?.respondidas ?? 0), 0);
+          const erros = f.unidades.reduce((t, u) => t + (estatisticasPorConta.get(u.id)?.erros ?? 0), 0);
+          return (
+            <div
+              key={f.id}
+              className="relative flex flex-col overflow-hidden rounded-2xl border-2 border-indigo-400/30 bg-indigo-500/[0.07] px-5 pb-5 pt-6 shadow-[inset_0_1px_0_rgba(255,255,255,0.05),0_18px_40px_-18px_rgba(0,0,0,0.55)] [backdrop-filter:blur(20px)_url(#vidro-cartao-contas)] [-webkit-backdrop-filter:blur(20px)_url(#vidro-cartao-contas)]"
+            >
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex -space-x-3">
+                  {f.unidades.slice(0, 3).map((u) => (
+                    <AvatarConta key={u.id} fotoUrl={fotosPorConta.get(u.id) ?? null} letra={u.nome.charAt(0).toUpperCase()} corDeFundo={estiloDaConta(u.id).avatar} corDoAnel="ring-neutral-700" />
+                  ))}
+                </div>
+                <span className="rounded-full border border-indigo-400/30 bg-indigo-500/15 px-2.5 py-1 text-[11px] font-medium text-indigo-200">
+                  Franquia, {f.unidades.length === 1 ? "1 unidade" : `${f.unidades.length} unidades`}
+                </span>
+              </div>
+              <p className="mt-4 break-words text-lg font-semibold leading-tight text-neutral-50">{f.nome}</p>
+              <p className="mt-0.5 text-sm text-neutral-400">
+                {hoje} {hoje === 1 ? "atendimento" : "atendimentos"} hoje{erros > 0 && <span className="text-red-400">, {erros} com erro</span>}
+              </p>
+              <ul className="mt-3.5 flex-1 divide-y divide-white/10 border-t border-white/10">
+                {f.unidades.slice(0, 4).map((u) => (
+                  <li key={u.id}>
+                    <a href={`/contas/${u.id}/palavras-chave`} className="flex items-center gap-2.5 py-2.5 text-sm text-neutral-200 hover:text-white">
+                      <span className={`h-2 w-2 shrink-0 rounded-full ${u.ativa ? "bg-green-500" : "bg-red-500"}`} />
+                      <span className="min-w-0 flex-1 truncate">{u.nome}{!u.ativa && <span className="text-red-400"> (pausada)</span>}</span>
+                      <span className="shrink-0 text-neutral-400">{estatisticasPorConta.get(u.id)?.respondidas ?? 0} hoje</span>
+                    </a>
+                  </li>
+                ))}
+                {f.unidades.length > 4 && <li className="py-2.5 text-sm text-neutral-400">e mais {f.unidades.length - 4}</li>}
+              </ul>
+              <div className="mt-3.5 grid grid-cols-2 gap-2">
+                <Link href={`/contas/franquias/${f.id}`} className="rounded-lg bg-indigo-500 px-3 py-2 text-center text-xs font-semibold text-white hover:bg-indigo-400">Ver painel</Link>
+                <Link href={`/contas?franquia=${f.id}`} className="rounded-lg border border-white/10 bg-white/[0.04] px-3 py-2 text-center text-xs font-medium text-neutral-300 hover:bg-white/10">Abrir unidades</Link>
+              </div>
+            </div>
+          );
+        })}
+
+        {contasVisiveis.map((conta) => {
           const estilo = estiloDaConta(conta.id);
           const stats = estatisticasPorConta.get(conta.id) ?? { respondidas: 0, erros: 0 };
           const servicos = servicosPorConta.get(conta.id) ?? {

@@ -300,6 +300,8 @@ export const config = {
     // rotas de cron nunca funcionaram de verdade.
     // cadastro/ e api/cadastro/: o dono de um cliente novo preenche as informações pelo link, sem sessão.
     // Quem protege é o código do link (ver src/lib/cadastros.ts).
-    "/((?!api/webhook/instagram|api/mcp|api/webhook/whatsapp|api/r/|api/site/|api/cron/|_next/static|_next/image|favicon.ico|icon.png|apple-icon.png|manifest.webmanifest|sw.js|reservas/icon.png|reservas/apple-icon.png|admin-reservas-manifest.webmanifest|contas/reservas/icon.png|contas/reservas/apple-icon.png|reservas-manifest.webmanifest|reservas-logo.png|reservas-icon.png|reservas-splash-v2.mp4|reservas-avatares/|r/|cardapio/|cardapio-fotos/|api/cardapio/adm/|cadastro/|api/cadastro/|site$).*)",
+    // franquia e api/franquia/: painel do franqueador, com login próprio conferido em cada página (ver
+    // src/lib/franquiaAcesso.ts). Fora daqui, automesa.com.br/franquia viraria a reserva externa "/r/franquia".
+    "/((?!api/webhook/instagram|api/mcp|api/webhook/whatsapp|api/r/|api/site/|api/cron/|_next/static|_next/image|favicon.ico|icon.png|apple-icon.png|manifest.webmanifest|sw.js|reservas/icon.png|reservas/apple-icon.png|admin-reservas-manifest.webmanifest|contas/reservas/icon.png|contas/reservas/apple-icon.png|reservas-manifest.webmanifest|reservas-logo.png|reservas-icon.png|reservas-splash-v2.mp4|reservas-avatares/|r/|cardapio/|cardapio-fotos/|api/cardapio/adm/|cadastro/|api/cadastro/|franquia$|franquia/|api/franquia/|site$).*)",
   ],
 };
