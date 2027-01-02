@@ -4,7 +4,8 @@ import { gerarHashDeSenha } from "@/lib/funcionarios";
 const cookie = { valor: undefined as string | undefined };
 vi.mock("next/headers", () => ({ cookies: () => ({ get: () => (cookie.valor ? { value: cookie.valor } : undefined) }) }));
 
-import { contaComoFranquia, datasDoPeriodo, montarColunas, montarPainel, resumirPainel, somar, taxaDeResposta, type Franquia, type Numeros } from "@/lib/franquia";
+import { contaComoFranquia, datasDoPeriodo, montarColunas, montarPainel, resumirPainel, somar, taxaDeResposta, type Franquia, type Numeros, type Painel } from "@/lib/franquia";
+import { escreverLeituras, montarAnalise, type DadosDeAnalise } from "@/lib/analises";
 import { entrarNaFranquia, franquiaDaSessao } from "@/lib/franquiaAcesso";
 import { salvarUnidades } from "@/lib/franquiaEdicao";
 import { config } from "@/middleware";
@@ -47,7 +48,8 @@ describe("números da franquia", () => {
     const { admin, pedidos } = adminDePainel("2026-01-01");
     await montarPainel(admin, franquia, "7", "conta-de-outro", "2027-01-02");
     await montarPainel(admin, franquia, "7", "b", "2027-01-02");
-    expect(pedidos).toEqual([["a", "b"], ["a", "b"], ["b"], ["b"]]);
+    // Período, período anterior e análises: três consultas por painel.
+    expect(pedidos).toEqual([["a", "b"], ["a", "b"], ["a", "b"], ["b"], ["b"], ["b"]]);
   });
   it("só compara quando o período anterior está completo", async () => {
     expect((await montarPainel(adminDePainel("2026-12-22").admin, franquia, "7", undefined, "2027-01-02")).antes).toBeNull();
@@ -125,5 +127,60 @@ describe("painel de uma conta só", () => {
   });
   it("conta que não existe devolve nada, sem erro", async () => {
     expect(await contaComoFranquia(banco(null), "x")).toBeNull();
+  });
+});
+
+describe("análises prontas", () => {
+  const dados: DadosDeAnalise = {
+    clientes: [{ account_id: "a", pessoas: 60, atendidas: 50, marcaram: 4, so_midia: 8, voltaram: 6, reservaram: 15, c1: 30, c2: 20, c4: 8, c10: 2 }, { account_id: "b", pessoas: 40, atendidas: 30, marcaram: 1, so_midia: 9, voltaram: 4, reservaram: 5, c1: 20, c2: 10, c4: 10, c10: 0 }],
+    origem: { ia: 100, reserva: 20, palavra_chave: 0, midia: 5 },
+    dias: [["a", "2026-12-20", 30], ["b", "2026-12-21", 10]],
+    semana: [[1, 18, 60], [1, 19, 40], [2, 10, 10], [6, 12, 5]],
+    assuntos: [["a", "precos", 40], ["a", "horario", 10], ["b", "horario", 30], ["b", "precos", 10]],
+    itens: { bolo: 9, torta: 4, natal: 6, parcerias: 2, desconhecido: 50 },
+    rapidez: { ate10: 50, ate20: 30, ate60: 20 },
+  };
+  const numeros = (x: Partial<Numeros>) => ({ ...somar([]), ...x });
+  const a = numeros({ pessoas: 60, mensagens: 120, respondidas: 90, mensagens_det: 120, respondidas_det: 90, respondidas_fora: 45, tempo_soma: 900, tempo_qtd: 90 });
+  const b = numeros({ pessoas: 40, mensagens: 60, respondidas: 40, mensagens_det: 60, respondidas_det: 40, respondidas_fora: 10, tempo_soma: 800, tempo_qtd: 40 });
+  const painel = {
+    periodo: "30", de: "2026-12-04", ate: "2027-01-02", total: somar([a, b]), antes: numeros({ mensagens: 100 }), colunas: [], temReserva: true, primeiroDia: "2026-11-01", primeiroDetalhe: "2026-11-01", antesTemDetalhe: true, analise: null, leituras: [],
+    porUnidade: [{ id: "a", nome: "Centro", username: null, ativa: true, foto: null, numeros: a }, { id: "b", nome: "Praia", username: null, ativa: true, foto: null, numeros: b }],
+    assuntos: [{ chave: "precos", rotulo: "Preços e promoções", total: 50 }, { chave: "horario", rotulo: "Horário de funcionamento", total: 40 }],
+    horas: Array.from({ length: 24 }, (_, h) => ({ 10: 10, 12: 5, 18: 60, 19: 40 })[h] ?? 0),
+  } as Painel;
+  const analise = montarAnalise(dados, painel, { precos: 25, horario: 3 });
+  const titulos = (p = painel, x = analise) => escreverLeituras(p, x).map((l) => l.titulo);
+
+  it("soma as unidades, separa produto de tema e ignora o que não conhece", () => {
+    expect(analise.clientes).toMatchObject({ pessoas: 100, escreveram: 83, marcaram: 5, voltaram: 10, reservaram: 20 });
+    expect(analise.produtos.map((x) => x.rotulo)).toEqual(["Bolo", "Torta"]);
+    expect(analise.temas.map((x) => x.rotulo)).toEqual(["Natal", "Parceria e divulgação"]);
+    expect(analise.faixaDePico).toEqual({ de: 17, ate: 20, parte: 87 });
+  });
+  it("só compara com o período anterior quando havia o que comparar", () => {
+    expect(analise.tendencia).toEqual({ precos: 100 });
+    expect(montarAnalise(dados, painel, null).tendencia).toEqual({});
+  });
+  it("média por dia da semana precisa de duas semanas", () => {
+    expect(analise.mediaPorDiaDaSemana![1]).toBe(25); // 100 mensagens em 4 terças
+    expect(montarAnalise(dados, { ...painel, de: "2026-12-27" }, null).mediaPorDiaDaSemana).toBeNull();
+  });
+  it("escreve o que os números sustentam", () => {
+    const t = titulos();
+    expect(t).toContain("O movimento cresceu 80%");
+    expect(t).toContain("Terça é o dia mais cheio");
+    expect(t).toContain("Praia pergunta mais sobre horário");
+    expect(t).toContain("Centro responde mais rápido");
+    expect(t).toContain("Bolo é o produto mais citado");
+    expect(t).toContain("20% de quem chamou fez reserva");
+    expect(t).toContain("96% de quem escreveu teve resposta na hora");
+    expect(t.some((x) => x.includes("parceria"))).toBe(false); // só 2 contatos
+  });
+  it("com pouco dado, fica quieto em vez de inventar", () => {
+    const pouco = numeros({ pessoas: 3, mensagens: 5, respondidas: 4, mensagens_det: 5, respondidas_det: 4, respondidas_fora: 4 });
+    const p = { ...painel, total: pouco, antes: numeros({ mensagens: 1 }), porUnidade: [{ ...painel.porUnidade[0], numeros: pouco }], assuntos: [{ chave: "precos", rotulo: "Preços e promoções", total: 2 }], horas: painel.horas.map((h) => (h ? 1 : 0)) };
+    const d = { ...dados, clientes: [{ account_id: "a", pessoas: 3, atendidas: 3, marcaram: 0, so_midia: 0, voltaram: 1, reservaram: 1, c1: 3, c2: 0, c4: 0, c10: 0 }], itens: { bolo: 1 }, rapidez: { ate10: 4 }, assuntos: [], semana: [] } as DadosDeAnalise;
+    expect(titulos(p, montarAnalise(d, p, null))).toEqual([]);
   });
 });

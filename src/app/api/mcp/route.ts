@@ -54,7 +54,7 @@ async function tratar(msg: any, chave: Chave) {
       return { jsonrpc: "2.0", id, result: {
         protocolVersion: VERSOES.includes(pedida) ? pedida : VERSOES[0],
         capabilities: { tools: { listChanged: false } },
-        serverInfo: { name: "chatbot-direct", version: "1.10.0" },
+        serverInfo: { name: "chatbot-direct", version: "1.11.0" },
         instructions: INSTRUCOES,
       } };
     }

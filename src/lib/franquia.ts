@@ -1,5 +1,6 @@
 import type { criarClienteAdmin } from "@/lib/supabase/admin";
 import { PERIODOS, lerPeriodo, type Periodo } from "@/lib/periodosDaFranquia";
+import { escreverLeituras, montarAnalise, type Analise, type DadosDeAnalise, type Leitura } from "@/lib/analises";
 import { hojeEmSaoPauloISO, somarDiasISO } from "@/lib/datas";
 
 type Admin = ReturnType<typeof criarClienteAdmin>;
@@ -148,6 +149,11 @@ export type Painel = {
   temReserva: boolean;
   primeiroDia: string | null;
   primeiroDetalhe: string | null;
+  /** O período anterior também tem tempo, perguntas sem resposta e porcentagens? */
+  antesTemDetalhe: boolean;
+  /** null se essa parte falhar: o resto do painel aparece do mesmo jeito. */
+  analise: Analise | null;
+  leituras: Leitura[];
 };
 
 async function consultar(admin: Admin, contas: string[], de: string, ate: string): Promise<DadosDoBanco> {
@@ -162,15 +168,21 @@ export async function montarPainel(admin: Admin, franquia: Franquia, periodo: Pe
   const unidades = escolhida ? [escolhida] : franquia.unidades;
   const ids = unidades.map((u) => u.id);
   const { de, ate, antes } = datasDoPeriodo(periodo, hoje);
-  const [dados, anteriores, { data: configs }] = await Promise.all([
+  const [dados, anteriores, { data: configs }, paraAnalise] = await Promise.all([
     consultar(admin, ids, de, ate),
     antes ? consultar(admin, ids, antes.de, antes.ate).catch(() => null) : null,
     admin.from("chatbot_account_settings").select("account_id, reserva_habilitada").in("account_id", ids),
+    (async () => {
+      const { data, error } = await admin.rpc("chatbot_analises_do_painel", { p_contas: ids, p_de: de, p_ate: ate });
+      if (error) console.error("Falha ao buscar as análises do painel:", error.message);
+      return error ? null : (data as DadosDeAnalise | null);
+    })(),
   ]);
   const porConta = new Map(dados.unidades.map(({ account_id, ...n }) => [account_id, n]));
   const total = somar(dados.unidades);
   const inicio = dados.primeiro_dia && dados.primeiro_dia > de ? dados.primeiro_dia : de;
-  return {
+  const antesTemDetalhe = Boolean(antes && anteriores && dados.primeiro_detalhe && dados.primeiro_detalhe <= antes.de);
+  const painel: Painel = {
     periodo, de: inicio, ate, total,
     antes: antes && anteriores && dados.primeiro_dia && dados.primeiro_dia <= antes.de ? somar(anteriores.unidades) : null,
     porUnidade: unidades.map((u) => ({ ...u, numeros: porConta.get(u.id) ?? ZERADO })).sort((a, b) => b.numeros.mensagens - a.numeros.mensagens),
@@ -180,7 +192,13 @@ export async function montarPainel(admin: Admin, franquia: Franquia, periodo: Pe
     temReserva: total.reservas > 0 || (configs ?? []).some((c) => c.reserva_habilitada),
     primeiroDia: dados.primeiro_dia,
     primeiroDetalhe: dados.primeiro_detalhe,
+    antesTemDetalhe, analise: null, leituras: [],
   };
+  if (paraAnalise?.clientes) {
+    painel.analise = montarAnalise(paraAnalise, painel, antesTemDetalhe ? anteriores!.assuntos : null);
+    painel.leituras = escreverLeituras(painel, painel.analise);
+  }
+  return painel;
 }
 
 const num = (v: number) => v.toLocaleString("pt-BR");

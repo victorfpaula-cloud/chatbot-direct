@@ -343,7 +343,7 @@ export const FERRAMENTAS: Ferramenta[] = [
   { name: "listar_franquias", escrita: false, description: "Franquias (marcas com várias unidades) e as contas de cada uma.",
     inputSchema: obj({}),
     executar: async (a) => buscarFranquias(a) },
-  { name: "ver_painel_franquia", escrita: false, description: "Números da franquia ou de uma unidade: mensagens, pessoas, respondidas, tempo de resposta, assuntos mais perguntados, horários, reservas e comparação entre unidades. periodo: hoje, 7, 30, 3m ou 12m.",
+  { name: "ver_painel_franquia", escrita: false, description: "Números da franquia ou de uma unidade: mensagens, pessoas, respondidas, tempo de resposta, assuntos mais perguntados, horários, reservas e comparação entre unidades. Em leituras vêm as análises já escritas; em analise, produtos e temas citados, quem voltou, dia da semana por hora e velocidade. periodo: hoje, 7, 30, 3m ou 12m.",
     inputSchema: obj({ franquia_id: { type: "string", description: "ID da franquia (use listar_franquias)." }, unidade_id: uuid, periodo: { type: "string", enum: ["hoje", "7", "30", "3m", "12m"] } }, ["franquia_id"]),
     executar: async (a, p) => {
       const [f] = await buscarFranquias(a, String(p.franquia_id));
@@ -353,7 +353,7 @@ export const FERRAMENTAS: Ferramenta[] = [
       const painel = await montarPainel(a, f, lerPeriodo(p.periodo ? String(p.periodo) : undefined), p.unidade_id ? String(p.unidade_id) : undefined);
       return { resumo: resumirPainel(painel), taxa_de_resposta_pct: taxaDeResposta(painel.total), fora_do_horario_pct: foraDoHorario(painel.total), tempo_medio_segundos: tempoMedio(painel.total), ...painel };
     } },
-  { name: "ver_painel_conta", escrita: false, description: "Os mesmos números do painel, para uma conta só (de franquia ou não): mensagens, pessoas, respondidas, tempo de resposta, assuntos mais perguntados, horários e reservas. periodo: hoje, 7, 30, 3m ou 12m.",
+  { name: "ver_painel_conta", escrita: false, description: "Os mesmos números do painel, para uma conta só (de franquia ou não): mensagens, pessoas, respondidas, tempo de resposta, assuntos mais perguntados, horários, reservas, análises já escritas (leituras), produtos e temas citados, quem voltou e velocidade (analise). periodo: hoje, 7, 30, 3m ou 12m.",
     inputSchema: obj({ account_id: uuid, periodo: { type: "string", enum: ["hoje", "7", "30", "3m", "12m"] } }, ["account_id"]),
     executar: async (a, p) => {
       const f = await contaComoFranquia(a, String(p.account_id));
