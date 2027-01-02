@@ -1,6 +1,6 @@
 import { Circle, Defs, Document, Font, Image, Line, LinearGradient, Page, Path, RadialGradient, Rect, Stop, StyleSheet, Svg, Text, View } from "@react-pdf/renderer";
 import type { ReactNode } from "react";
-import { DIAS_DA_SEMANA, MINUTOS_POR_ATENDIMENTO, type Visual } from "@/lib/analises";
+import { DIAS_DA_SEMANA, type Visual } from "@/lib/analises";
 import { ASSUNTO_DE, foraDoHorario, resumirPainel, semResposta, taxaDeResposta, tempoMedio, type Franquia, type Painel } from "@/lib/franquia";
 import type { AtendimentoAgrupado } from "@/lib/relatorioSemanal";
 import { CENTRO, DENTRO, FORA, TONS, arrumarBolhas, comercial, conta, curva, dataCurta, diaMaisCheio, duracao, fatia, marcasDoEixo, montarMedidas, n, pontosDoGrafico, ponto, porcento, soma } from "@/app/franquia/pecas/desenho";
@@ -294,7 +294,7 @@ export function RelatorioPdf({ franquia, painel, unidadeId, fotos = {}, atendime
           <Text style={{ fontSize: 54, fontWeight: 600, color: COR.claro, lineHeight: 1, marginTop: -8 }}>{n(a.horasPoupadas)}</Text>
           <View style={{ marginLeft: 14, flex: 1 }}>
             <Text style={{ fontSize: 16, fontWeight: 600, color: COR.claro }}>{a.horasPoupadas === 1 ? "hora economizada da equipe" : "horas economizadas da equipe"}</Text>
-            <Text style={s.apoio}>{`Contando ${MINUTOS_POR_ATENDIMENTO} minutos por atendimento. Cada mensagem respondida pelo bot conta como um.`}</Text>
+            <Text style={s.apoio}>Tempo que ninguém da equipe precisou gastar respondendo mensagens.</Text>
           </View>
         </View>
       ) : null}

@@ -1,4 +1,3 @@
-import { MINUTOS_POR_ATENDIMENTO } from "@/lib/analises";
 import { resumirPainel, tempoMedio, type Painel } from "@/lib/franquia";
 import type { PdfPronto } from "@/lib/pdf/gerar";
 
@@ -193,7 +192,7 @@ export function corpoDoRelatorio(nome: string, periodo: string, painel: Painel):
     <tr><td style="padding:22px 4px 0;"><p style="margin:0; font-size:17px; line-height:1.55; color:#ececf4;">${escaparHtml(resumirPainel(painel))}</p></td></tr>
     ${horas >= 3 ? `<tr><td style="padding:22px 0 0;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" bgcolor="#11111c" style="background:#11111c; border:1px solid #25253a; border-radius:18px;"><tr>
       <td width="1" style="padding:18px 0 18px 22px; font-size:46px; line-height:1; font-weight:600; color:#a5b4fc; white-space:nowrap;">${n(horas)}</td>
-      <td style="padding:18px 22px 18px 16px;"><p style="margin:0; font-size:17px; font-weight:600; color:#ffffff;">horas economizadas da equipe</p><p style="margin:3px 0 0; font-size:13px; color:#a3a3b2;">Contando ${MINUTOS_POR_ATENDIMENTO} minutos por atendimento. Cada mensagem respondida pelo bot conta como um.</p></td>
+      <td style="padding:18px 22px 18px 16px;"><p style="margin:0; font-size:17px; font-weight:600; color:#ffffff;">horas economizadas da equipe</p><p style="margin:3px 0 0; font-size:13px; color:#a3a3b2;">Tempo que ninguém da equipe precisou gastar respondendo mensagens.</p></td>
     </tr></table></td></tr>` : ""}
     <tr><td style="padding:26px 4px 0;"><p style="margin:0; font-size:16px; line-height:1.5; color:#ffffff;">O relatório completo está no PDF em anexo.</p>
       <p style="margin:22px 0 0; font-size:13px; color:#8a8a99;">Enviado pelo AutoMesa.</p></td></tr>

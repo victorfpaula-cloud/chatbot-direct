@@ -1,6 +1,6 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { DIAS_DA_SEMANA, MINUTOS_POR_ATENDIMENTO, type Aba } from "@/lib/analises";
+import { DIAS_DA_SEMANA, type Aba } from "@/lib/analises";
 import { ASSUNTO_DE, foraDoHorario, semResposta, taxaDeResposta, tempoMedio, type Franquia, type Painel } from "@/lib/franquia";
 import { Bolhas } from "./Bolhas";
 import { conta, dataCurta, diaMaisCheio, duracao, montarMedidas, n, pontosDoGrafico, porcento, soma, TONS } from "./desenho";
@@ -267,7 +267,7 @@ export function PainelDaFranquia({ franquia, painel, unidadeId, base, pdf, acao,
           <div className="p-5 sm:col-span-2 sm:border-b sm:border-white/10 sm:p-7">
             <p className="text-7xl font-semibold leading-none tracking-tight text-white sm:text-8xl">{n(a.horasPoupadas)}<span className="ml-2 text-3xl sm:text-4xl">{a.horasPoupadas === 1 ? "hora" : "horas"}</span></p>
             <p className="mt-3 text-lg text-white">economizadas da equipe</p>
-            <p className="mt-1 text-sm text-neutral-300">Contando {MINUTOS_POR_ATENDIMENTO} minutos por atendimento. Cada mensagem respondida pelo bot conta como um.</p>
+            <p className="mt-1 text-sm text-neutral-300">Tempo que ninguém da equipe precisou gastar respondendo mensagens.</p>
           </div>
         )}
         {[

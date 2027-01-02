@@ -33,7 +33,7 @@ const TEMAS: Record<string, string> = {
 const DATAS = ["natal", "ano_novo", "pascoa", "maes", "pais", "namorados"];
 
 /** Quanto a equipe levaria para ler e responder cada mensagem. */
-export const MINUTOS_POR_ATENDIMENTO = 3;
+const MINUTOS_POR_ATENDIMENTO = 3;
 
 export const DIAS_DA_SEMANA = ["Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado", "Domingo"];
 
@@ -195,7 +195,7 @@ export function escreverLeituras(p: Painel, a: Analise): Leitura[] {
     if (c.escreveram >= 20 && pct(c.atendidas, c.escreveram) >= 80) por({ chave: "atendidas", peso: 87, aba: "clientes", visual: { tipo: "parte", valor: pct(c.atendidas, c.escreveram) }, titulo: `${pct(c.atendidas, c.escreveram)}% de quem escreveu teve resposta do bot`, texto: `${n(c.atendidas)} de ${n(c.escreveram)} pessoas que mandaram uma mensagem escrita.` });
     if (c.voltaram >= 3) por({ chave: "voltaram", peso: 52, aba: "clientes", visual: { tipo: "parte", valor: pct(c.voltaram, c.pessoas) }, titulo: `${qtd(c.voltaram, "pessoa voltou", "pessoas voltaram")} a chamar em outro dia`, texto: `É ${pct(c.voltaram, c.pessoas)}% de quem conversou.` });
   }
-  if (a.horasPoupadas >= 3) por({ chave: "horas", peso: 99, aba: "respostas", visual: { tipo: "numero", valor: a.horasPoupadas }, titulo: "Horas economizadas da equipe", texto: `São ${MINUTOS_POR_ATENDIMENTO} minutos por atendimento. Cada mensagem respondida pelo bot conta como um.` });
+  if (a.horasPoupadas >= 3) por({ chave: "horas", peso: 99, aba: "respostas", visual: { tipo: "numero", valor: a.horasPoupadas }, titulo: "Horas economizadas da equipe", texto: "Tempo que ninguém da equipe precisou gastar respondendo mensagens." });
   if (c.marcaram >= 3) por({ chave: "marcaram", peso: 82, aba: "clientes", visual: { tipo: "numero", valor: c.marcaram }, titulo: "Pessoas marcaram a casa nos Stories", texto: "Cada marcação chegou no Direct como mensagem." });
   const ate20 = a.rapidez[0].total + a.rapidez[1].total, medidas = soma(a.rapidez.map((x) => x.total));
   if (medidas >= 20 && pct(ate20, medidas) >= 60) por({ chave: "rapidez", peso: 58, aba: "respostas", visual: { tipo: "parte", valor: pct(ate20, medidas) }, titulo: `${pct(ate20, medidas)}% das respostas saem em até 20 segundos`, texto: `Em média, o cliente esperou ${tempoMedio(t) ?? 0} segundos.` });
